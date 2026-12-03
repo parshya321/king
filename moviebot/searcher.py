@@ -121,11 +121,22 @@ def query_variants(title: str, year=None) -> list:
     return out[:8]
 
 
-async def search(user, title: str, year=None) -> list:
-    for query in query_variants(title, year):
+class SearchSilent(Exception):
+    """The movie bot did not answer at all (not even 'not added')."""
+
+
+async def search(user, title: str, year=None, on_step=None) -> list:
+    variants = query_variants(title, year)
+    silent = 0
+    for number, query in enumerate(variants, 1):
+        if on_step:
+            on_step(f"searching '{query}' ({number}/{len(variants)})")
         sent = await safe(user.send_message, config.SEARCH_GROUP, query)
         answers = await wait_for(user, config.SEARCH_GROUP,
                                  lambda m: _has_results(m) or _is_not_found(m), sent.id, config.SEARCH_TIMEOUT)
+        silent = 0 if answers else silent + 1
+        if silent >= 2:
+            raise SearchSilent()
         if any(_has_results(m) for m in answers):
             await asyncio.sleep(3)
             results = await wait_for(user, config.SEARCH_GROUP, _has_results, sent.id, 1)

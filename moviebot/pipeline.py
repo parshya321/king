@@ -42,6 +42,8 @@ class Pipeline:
         self.failed = {}
         self.ready = asyncio.Event()
         self.tasks = set()
+        self.current = None
+        self.step = ''
         self.publish_lock = asyncio.Lock()
 
     async def enqueue(self, job: Job) -> int:
@@ -60,6 +62,7 @@ class Pipeline:
         while True:
             job = await self.queue.get()
             await self.ready.wait()
+            self.current, self.step = job, "starting"
             try:
                 await self.process(job)
             except Exception as e:
@@ -67,8 +70,16 @@ class Pipeline:
                 self._remember(job)
                 await self.notify(f"⚠️ Error on {job.name()}: {e}", self._retry_buttons(job))
             finally:
+                self.current, self.step = None, ""
                 self.queue.task_done()
                 await asyncio.sleep(config.ACTION_DELAY)
+
+    def _set_step(self, text):
+        self.step = text
+
+    def status_line(self):
+        working = f"🔧 Now: {self.current.name()} – {self.step}" if self.current else "🔧 Now: idle"
+        return f"{working}\n⏱ Waiting for TeraBox links: {len(self.tasks)}"
 
     def _remember(self, job):
         self.failed[job.id] = job
@@ -87,7 +98,15 @@ class Pipeline:
                 await self.notify(f"ℹ️ {job.name()} is already posted. Skipped.")
             return
 
-        options = await searcher.search(self.user, job.title, job.year)
+        try:
+            options = await searcher.search(self.user, job.title, job.year, self._set_step)
+        except searcher.SearchSilent:
+            self._remember(job)
+            await self.notify(
+                f"🔇 The movie bot did not answer in the group for {job.name()} (2 searches, no reply, not even 'not added').\n"
+                f"Check that your movie bot is online and replies there, then tap Retry.",
+                self._retry_buttons(job))
+            return
         best = pick_best(options, job.title, job.year, job.season)
         if not best and job.auto:
             self._remember(job)
@@ -107,6 +126,7 @@ class Pipeline:
             )
             return
 
+        self.step = 'getting files'
         sent = {}
         for quality in (480, 720, 1080):
             opt = best.get(quality)

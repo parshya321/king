@@ -116,7 +116,7 @@ def register(bot, pipeline, picker, gate):
     async def _status(_, msg):
         total = await db.count_posts()
         userbot = "connected ✅" if pipeline.ready.is_set() else "waiting for session ⏳"
-        await msg.reply(f"📊 Posts: {total}\n⏳ In queue: {pipeline.queue.qsize()}\n👤 Userbot: {userbot}\n{tmdb.health_text()}")
+        await msg.reply(f"📊 Posts: {total}\n⏳ In queue: {pipeline.queue.qsize()}\n👤 Userbot: {userbot}\n{tmdb.health_text()}\n{pipeline.status_line()}")
 
     @bot.on_message(filters.command("session") & owner)
     async def _session(_, msg):
