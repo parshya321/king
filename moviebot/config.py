@@ -82,7 +82,7 @@ INDEX_CHANNEL = _get("INDEX_CHANNEL", "moviesxindex").lstrip("@")
 
 BLOCK_SIZE = 60
 SEARCH_TIMEOUT = int(_get("SEARCH_TIMEOUT", "40"))
-FILE_TIMEOUT = int(_get("FILE_TIMEOUT", "240"))
+FILE_TIMEOUT = int(_get("FILE_TIMEOUT", "7"))
 LINK_TIMEOUT = int(_get("LINK_TIMEOUT", "1200"))
 ACTION_DELAY = float(_get("ACTION_DELAY", "4"))
 MAX_JOINS_PER_FILE = 3

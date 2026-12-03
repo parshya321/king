@@ -217,7 +217,6 @@ async def fetch_file(user, opt: FileOption):
     bot = src.get("bot")
     url = src.get("url")
     before = await latest_id(user, bot) if bot else 0
-
     if src["kind"] == "callback":
         answer = await click(user, src["chat_id"], src["msg_id"], src["data"], timeout=15)
         url = getattr(answer, "url", None) or url
@@ -231,11 +230,10 @@ async def fetch_file(user, opt: FileOption):
 
     if not bot:
         return None
-    files = await wait_for(user, bot, _is_media, before, 20)
+    wait = config.FILE_TIMEOUT  # short on purpose: the file shows up in the bot's chat within seconds
+    files = await wait_for(user, bot, _is_media, before, wait)
     if not files and await _pass_gate(user, bot, before):
-        files = await wait_for(user, bot, _is_media, before, config.FILE_TIMEOUT)
-    elif not files:
-        files = await wait_for(user, bot, _is_media, before, max(config.FILE_TIMEOUT - 20, 10))
+        files = await wait_for(user, bot, _is_media, before, wait + 15)
     if not files:
         return None
     file_msg = files[0]
