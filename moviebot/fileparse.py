@@ -50,10 +50,33 @@ def parse_option(label: str, source: Any = None) -> FileOption:
     )
 
 
+_JUNK = {"mb", "gb", "movie", "series", "tv", "hd", "new", "www", "com", "in", "net", "org"}
+
+
 def title_matches(label: str, title: str) -> bool:
+    """The title must start the file name (only size/site junk may come before it)."""
     words = normalize(title).split()
-    have = set(normalize(label).split())
-    return bool(words) and all(w in have for w in words)
+    have = normalize(label).split()
+    n = len(words)
+    if not n:
+        return False
+    for i in range(0, len(have) - n + 1):
+        if have[i:i + n] == words:
+            return all(w in _JUNK or w.isdigit() for w in have[:i])
+    return False
+
+
+_SEASON_RE = re.compile(r"\bs(\d{1,2})\s*e?\d*|season\s*(\d{1,2})", re.I)
+
+
+def season_matches(label: str, season: Optional[int]) -> bool:
+    if not season:
+        return True
+    for m in _SEASON_RE.finditer(label):
+        found = int(m.group(1) or m.group(2))
+        if found == season:
+            return True
+    return False
 
 
 def score(opt: FileOption, want_year: Optional[int]) -> int:
@@ -75,7 +98,7 @@ def score(opt: FileOption, want_year: Optional[int]) -> int:
     return points
 
 
-def pick_best(options, title: str, want_year: Optional[int]) -> dict:
+def pick_best(options, title: str, want_year: Optional[int], season: Optional[int] = None) -> dict:
     """Returns {480: FileOption, 720: ..., 1080: ...} with only the qualities found."""
     best = {}
     for opt in options:
@@ -84,6 +107,8 @@ def pick_best(options, title: str, want_year: Optional[int]) -> dict:
         if title and not title_matches(opt.label, title):
             continue
         if want_year and opt.year and opt.year != want_year:
+            continue
+        if not season_matches(opt.label, season):
             continue
         points = score(opt, want_year)
         if opt.quality not in best or points > best[opt.quality][0]:

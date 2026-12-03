@@ -41,6 +41,8 @@ class Pipeline:
         self.queue = asyncio.Queue()
         self.failed = {}
         self.ready = asyncio.Event()
+        self.tasks = set()
+        self.publish_lock = asyncio.Lock()
 
     async def enqueue(self, job: Job) -> int:
         job.id = next(_ids)
@@ -86,7 +88,7 @@ class Pipeline:
             return
 
         options = await searcher.search(self.user, job.title, job.year)
-        best = pick_best(options, job.title, job.year)
+        best = pick_best(options, job.title, job.year, job.season)
         if not best and job.auto:
             self._remember(job)
             await self.notify(
@@ -105,29 +107,50 @@ class Pipeline:
             )
             return
 
-        links = {}
+        sent = {}
         for quality in (480, 720, 1080):
             opt = best.get(quality)
             if not opt:
                 continue
             file_msg = await searcher.fetch_file(self.user, opt)
             if file_msg:
-                link = await terabox.get_link(self.user, file_msg)
-                if link:
-                    links[quality] = link
+                fid = await terabox.send(self.user, file_msg)
+                if fid:
+                    sent[quality] = fid
             await asyncio.sleep(config.ACTION_DELAY)
 
-        if not links:
+        if not sent:
             self._remember(job)
-            await self.notify(f"❌ Files found but no TeraBox link came back for {job.name()}.",
+            await self.notify(f"❌ Files found but none could be sent to TeraBox for {job.name()}.",
                               self._retry_buttons(job))
             return
 
+        # The TeraBox bot can be slow: links are collected in the background, the queue moves on.
+        task = asyncio.create_task(self._finish(job, sent))
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+
+    async def _finish(self, job: Job, sent: dict):
+        try:
+            links = await terabox.collect(self.user, sent, config.LINK_TIMEOUT)
+            if not links:
+                self._remember(job)
+                await self.notify(f"❌ No TeraBox link came back for {job.name()} in time.",
+                                  self._retry_buttons(job))
+                return
+            await self._publish(job, links)
+        except Exception as e:
+            log.exception("Finishing job failed: %s", job.name())
+            self._remember(job)
+            await self.notify(f"⚠️ Error on {job.name()}: {e}", self._retry_buttons(job))
+
+    async def _publish(self, job: Job, links: dict):
         info = await tmdb.lookup(job.title, job.year, job.kind)
-        number = await db.next_number()
-        msg_id = await publisher.post_content(self.bot, number, info, links, job.kind, job.season)
-        await db.save_post(number, job.title, job.year, job.season, job.kind, msg_id, links)
-        await publisher.add_to_index(self.bot, number)
+        async with self.publish_lock:  # one post at a time keeps numbers and the index in order
+            number = await db.next_number()
+            msg_id = await publisher.post_content(self.bot, number, info, links, job.kind, job.season)
+            await db.save_post(number, job.title, job.year, job.season, job.kind, msg_id, links)
+            await publisher.add_to_index(self.bot, number)
 
         status = " ".join(f"{q}p {'✅' if q in links else '❌'}" for q in (480, 720, 1080))
         await self.notify(f"✅ Post {number} – {job.name()} is live\n🔗 {status}\n{publisher.content_url(msg_id)}")

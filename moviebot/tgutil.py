@@ -7,15 +7,21 @@ from pyrogram.errors import FloodWait
 log = logging.getLogger(__name__)
 
 
+NET_ERRORS = (ConnectionError, OSError, asyncio.TimeoutError)
+
+
 async def safe(fn, *args, **kwargs):
-    """Runs a Telegram call and waits out FloodWait instead of crashing."""
-    for _ in range(3):
+    """Runs a Telegram call, waits out FloodWait and retries short connection drops."""
+    for attempt in range(5):
         try:
             return await fn(*args, **kwargs)
         except FloodWait as e:
             wait = int(getattr(e, "value", 5) or 5) + 1
             log.warning("FloodWait %ss on %s", wait, getattr(fn, "__name__", fn))
             await asyncio.sleep(wait)
+        except NET_ERRORS as e:
+            log.warning("Connection problem (%s) on %s, retry %s", e, getattr(fn, "__name__", fn), attempt + 1)
+            await asyncio.sleep(5 * (attempt + 1))
     return await fn(*args, **kwargs)
 
 
@@ -33,11 +39,15 @@ async def wait_for(client, chat, predicate, after_id: int, timeout: float, poll:
     end = time.monotonic() + timeout
     while True:
         found = []
-        async for msg in client.get_chat_history(chat, limit=30):
-            if msg.id <= after_id:
-                break
-            if predicate(msg):
-                found.append(msg)
+        try:
+            async for msg in client.get_chat_history(chat, limit=30):
+                if msg.id <= after_id:
+                    break
+                if predicate(msg):
+                    found.append(msg)
+        except NET_ERRORS as e:
+            log.warning("Connection problem while polling %s: %s", chat, e)
+            await asyncio.sleep(5)
         if found or time.monotonic() >= end:
             return sorted(found, key=lambda m: m.id)
         await asyncio.sleep(poll)
