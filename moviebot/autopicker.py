@@ -15,8 +15,8 @@ log = logging.getLogger(__name__)
 def _sources():
     """Last value is a bonus for titles that are new or about to release.
 
-    India mode (default): regional-language films (no Hindi/Bollywood, no Hollywood) and Indian
-    web series including Hindi ones. MB_AUTO_REGION=all brings back the world-wide lists."""
+    India mode (default): regional-language films of every year (new, upcoming and older popular ones,
+    plus comedies; no Hindi/Bollywood, no Hollywood) and Indian web series including Hindi ones. MB_AUTO_REGION=all brings back the world-wide lists."""
     if config.AUTO_REGION != "india":
         return [
             ("/trending/movie/day", "movie", {}, 0),
@@ -33,6 +33,10 @@ def _sources():
     day = lambda n: (today + timedelta(days=n)).isoformat()
     regional = "ta|te|ml|kn|bn|mr|pa|gu|bho"
     web = "hi|" + regional
+    older = {"with_original_language": regional, "region": "IN", "vote_count.gte": "150",
+             "primary_release_date.lte": day(-121), "sort_by": "popularity.desc"}
+    evergreen = [("/discover/movie", "movie", {**older, "page": str(n)}, 0) for n in (1, 2, 3)]
+    comedy = [("/discover/movie", "movie", {**older, "with_genres": "35", "page": str(n)}, 0) for n in (1, 2)]
     return [
         ("/discover/movie", "movie", {"with_original_language": regional, "region": "IN",
                                       "primary_release_date.gte": day(-120),
@@ -48,7 +52,7 @@ def _sources():
         ("/discover/tv", "tv", {"with_origin_country": "IN", "with_original_language": web,
                                 "first_air_date.gte": day(1), "first_air_date.lte": day(60),
                                 "sort_by": "popularity.desc"}, 10),
-    ]
+    ] + evergreen + comedy
 
 
 def _score(item, bonus):
