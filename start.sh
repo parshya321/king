@@ -13,4 +13,18 @@ if [ -n "$BOT_TOKEN" ] && [ -n "$API_ID" ] && [ -n "$API_HASH" ]; then
 else
   echo "[claimer] BOT_TOKEN/API_ID/API_HASH not set, claimer is off"
 fi
+# Moviebot runs only when its variables are set. Own venv, own restart loop: it can never stop
+# the scraper or the claimer.
+if [ -n "$MB_MONGO_URI" ]; then
+  (
+    cd /srv/moviebot || exit 1
+    while true; do
+      /opt/mv/bin/python main.py
+      echo "[moviebot] stopped, restarting in 10s"
+      sleep 10
+    done
+  ) &
+else
+  echo "[moviebot] MB_MONGO_URI not set, moviebot is off"
+fi
 exec node index.js

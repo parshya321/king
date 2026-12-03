@@ -1,0 +1,117 @@
+"""Auto Picker: finds what is popular or about to be popular (TMDB) and queues it by itself."""
+import asyncio
+import logging
+
+import aiohttp
+
+import config
+import db
+import tmdb
+from pipeline import Job
+
+log = logging.getLogger(__name__)
+
+def _sources():
+    """All countries and languages. Last value is a bonus for titles that are about to release."""
+    return [
+        ("/trending/movie/day", "movie", {}, 0),
+        ("/trending/movie/week", "movie", {}, 0),
+        ("/trending/tv/day", "tv", {}, 0),
+        ("/trending/tv/week", "tv", {}, 0),
+        ("/movie/popular", "movie", {}, 0),
+        ("/tv/popular", "tv", {}, 0),
+        ("/movie/now_playing", "movie", {}, 5),
+        ("/tv/on_the_air", "tv", {}, 5),
+        ("/movie/upcoming", "movie", {}, 10),
+    ]
+
+
+def _score(item, bonus):
+    points = min(float(item.get("popularity") or 0), 500) / 5
+    return int(min(points + bonus, 100))
+
+
+async def candidates():
+    found = {}
+    async with aiohttp.ClientSession() as session:
+        for path, kind, params, bonus in _sources():
+            try:
+                data = await tmdb._get(session, path, **params)
+            except Exception as e:
+                log.warning("TMDB %s failed: %s", path, e)
+                continue
+            for item in (data or {}).get("results", [])[:20]:
+                key = (kind, item["id"])
+                score = _score(item, bonus)
+                if key not in found or score > found[key]["score"]:
+                    date = item.get("release_date") or item.get("first_air_date") or ""
+                    found[key] = {
+                        "kind": kind,
+                        "id": item["id"],
+                        "title": item.get("title") or item.get("name") or "",
+                        "year": int(date[:4]) if date[:4].isdigit() else None,
+                        "score": score,
+                    }
+        ranked = sorted(found.values(), key=lambda c: c["score"], reverse=True)
+        for cand in ranked:
+            cand["season"] = None
+            if cand["kind"] == "tv":
+                cand["season"] = await _latest_season(session, cand["id"])
+        return ranked
+
+
+async def _latest_season(session, tv_id):
+    try:
+        data = await tmdb._get(session, f"/tv/{tv_id}")
+    except Exception:
+        return 1
+    last = (data or {}).get("last_episode_to_air") or {}
+    return last.get("season_number") or (data or {}).get("number_of_seasons") or 1
+
+
+class AutoPicker:
+    def __init__(self, pipeline):
+        self.pipeline = pipeline
+
+    async def enabled(self) -> bool:
+        value = await db.get_meta("auto_on")
+        return config.AUTO_DEFAULT if value is None else bool(value)
+
+    async def run_once(self) -> list:
+        if not config.TMDB_API_KEY:
+            await self.pipeline.notify("⚠️ Auto Picker needs MB_TMDB_API_KEY.")
+            return []
+        picked = []
+        cands = await candidates()
+        if not cands and tmdb.HEALTH["ok"] is False:
+            await self.pipeline.notify(tmdb.health_text())
+            return []
+        for cand in cands:
+            if len(picked) >= config.AUTO_PER_RUN:
+                break
+            if not cand["title"] or await db.is_skipped(cand["title"]):
+                continue
+            key = f"{cand['kind']}:{cand['id']}:{cand['season'] or ''}"
+            if await db.was_tried(key, config.AUTO_RETRY_DAYS):
+                continue
+            await db.mark_tried(key)
+            if await db.find_post(cand["title"], cand["year"], cand["season"]):
+                continue
+            job = Job(title=cand["title"], year=cand["year"], kind=cand["kind"],
+                      season=cand["season"], auto=True, score=cand["score"])
+            await self.pipeline.enqueue(job)
+            picked.append(job)
+        if picked:
+            lines = "\n".join(f"• {j.name()} – score {j.score}" for j in picked)
+            await self.pipeline.notify(f"🤖 Auto Picker queued:\n{lines}")
+        return picked
+
+    async def loop(self):
+        await asyncio.sleep(60)
+        while True:
+            try:
+                if await self.enabled() and self.pipeline.queue.qsize() == 0:
+                    await self.run_once()
+            except Exception:
+                log.exception("Auto Picker run failed")
+            await asyncio.sleep(config.AUTO_INTERVAL_MIN * 60)

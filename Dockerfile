@@ -13,6 +13,8 @@ RUN npm install --omit=dev
 COPY claimer/requirements.txt claimer/requirements.txt
 RUN python -m venv /opt/py && /opt/py/bin/pip install --no-cache-dir -r claimer/requirements.txt \
  && /opt/py/bin/python --version
+COPY moviebot/requirements.txt moviebot/requirements.txt
+RUN python -m venv /opt/mv && /opt/mv/bin/pip install --no-cache-dir -r moviebot/requirements.txt
 COPY . .
 ENV PYTHONUNBUFFERED=1
 CMD ["sh", "start.sh"]

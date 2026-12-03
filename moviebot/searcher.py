@@ -1,0 +1,156 @@
+"""Userbot side: searches your movie bot in the search group and collects the files."""
+import asyncio
+import html
+import logging
+import re
+from urllib.parse import parse_qs, urlparse
+
+import config
+from fileparse import FileOption, parse_option
+from tgutil import latest_id, safe, wait_for
+
+log = logging.getLogger(__name__)
+
+MAX_PAGES = 5
+_NEXT_HINTS = ("next", "⏩", "➡", "»", "→")
+_ANCHOR_RE = re.compile(r'<a href="([^"]+)">(.*?)</a>', re.S)
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _looks_like_file(text: str) -> bool:
+    return bool(re.search(r"\d\s*(MB|GB)|(480|720|1080)\s*p", text, re.I))
+
+
+def _inline_buttons(msg):
+    markup = getattr(msg, "reply_markup", None)
+    for row in getattr(markup, "inline_keyboard", None) or []:
+        for button in row:
+            yield button
+
+
+def _has_results(msg) -> bool:
+    if not (msg.from_user and msg.from_user.is_bot):
+        return False
+    if any(_looks_like_file(b.text or "") for b in _inline_buttons(msg)):
+        return True
+    body = msg.text or msg.caption
+    return bool(body and _ANCHOR_RE.search(getattr(body, "html", "") or ""))
+
+
+def _options_from(msg) -> list:
+    bot = msg.from_user.username if msg.from_user else None
+    out = []
+    for button in _inline_buttons(msg):
+        text = button.text or ""
+        if not _looks_like_file(text):
+            continue
+        if button.callback_data:
+            src = {"kind": "callback", "chat_id": msg.chat.id, "msg_id": msg.id,
+                   "data": button.callback_data, "bot": bot}
+        elif button.url:
+            src = {"kind": "url", "url": button.url, "bot": bot}
+        else:
+            continue
+        out.append(parse_option(text, src))
+    body = msg.text or msg.caption
+    for url, inner in _ANCHOR_RE.findall(getattr(body, "html", "") or ""):
+        text = html.unescape(_TAG_RE.sub("", inner))
+        if _looks_like_file(text):
+            out.append(parse_option(text, {"kind": "url", "url": html.unescape(url), "bot": bot}))
+    return out
+
+
+def _next_button(msg):
+    for button in _inline_buttons(msg):
+        text = (button.text or "").lower()
+        if button.callback_data and any(h in text for h in _NEXT_HINTS):
+            return button
+    return None
+
+
+async def _collect(user, messages) -> list:
+    found = {}
+    for msg in messages:
+        page = msg
+        for _ in range(MAX_PAGES):
+            for opt in _options_from(page):
+                found.setdefault(opt.label, opt)
+            nxt = _next_button(page)
+            if not nxt:
+                break
+            try:
+                await safe(user.request_callback_answer, page.chat.id, page.id, nxt.callback_data, timeout=10)
+            except Exception as e:
+                log.info("Next page click gave: %s", e)
+            await asyncio.sleep(2)
+            page = await user.get_messages(page.chat.id, page.id)
+    return list(found.values())
+
+
+async def search(user, title: str, year=None) -> list:
+    queries = [f"{title} {year}", title] if year else [title]
+    for query in queries:
+        sent = await safe(user.send_message, config.SEARCH_GROUP, query)
+        results = await wait_for(user, config.SEARCH_GROUP, _has_results, sent.id, config.SEARCH_TIMEOUT)
+        if results:
+            await asyncio.sleep(3)
+            results = await wait_for(user, config.SEARCH_GROUP, _has_results, sent.id, 1)
+            replies = [m for m in results if m.reply_to_message_id == sent.id] or results
+            options = await _collect(user, replies)
+            if options:
+                return options
+        await asyncio.sleep(config.ACTION_DELAY)
+    return []
+
+
+def _deep_link(url: str):
+    parsed = urlparse(url)
+    if parsed.scheme in ("http", "https") and parsed.netloc in ("t.me", "telegram.me"):
+        target = parsed.path.strip("/").split("/")[0]
+        param = parse_qs(parsed.query).get("start", [None])[0]
+        return target, param
+    if parsed.scheme == "tg":
+        query = parse_qs(parsed.query)
+        return query.get("domain", [None])[0], query.get("start", [None])[0]
+    return None, None
+
+
+def _is_media(msg) -> bool:
+    return bool(msg.document or msg.video)
+
+
+async def fetch_file(user, opt: FileOption):
+    """Gets the file into the userbot's chat with the movie bot. Nothing is downloaded."""
+    src = opt.source
+    bot = src.get("bot")
+    url = src.get("url")
+    before = await latest_id(user, bot) if bot else 0
+
+    if src["kind"] == "callback":
+        try:
+            answer = await safe(user.request_callback_answer, src["chat_id"], src["msg_id"], src["data"], timeout=15)
+            url = getattr(answer, "url", None) or url
+        except Exception as e:
+            log.info("Button click gave: %s", e)
+
+    if url:
+        target, param = _deep_link(url)
+        if target and param:
+            bot = target
+            before = await latest_id(user, bot)
+            await safe(user.send_message, bot, f"/start {param}")
+
+    if not bot:
+        return None
+    files = await wait_for(user, bot, _is_media, before, config.FILE_TIMEOUT)
+    if not files:
+        return None
+    file_msg = files[0]
+
+    media = file_msg.document or file_msg.video
+    if opt.size_mb and media.file_size:
+        got_mb = media.file_size / (1024 * 1024)
+        if abs(got_mb - opt.size_mb) / opt.size_mb > 0.15:
+            log.warning("Size mismatch for %s: expected %.0f MB, got %.0f MB", opt.label, opt.size_mb, got_mb)
+            return None
+    return file_msg

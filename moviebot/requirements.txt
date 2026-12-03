@@ -1,0 +1,6 @@
+pyrofork
+motor
+pymongo
+aiohttp
+python-dotenv
+cryptography

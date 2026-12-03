@@ -1,0 +1,133 @@
+"""One job = one movie or series season: license check → search → TeraBox → post → index."""
+import asyncio
+import itertools
+import logging
+from dataclasses import dataclass
+from typing import Optional
+
+from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+import config
+import db
+import publisher
+import searcher
+import terabox
+import tmdb
+from fileparse import pick_best
+
+log = logging.getLogger(__name__)
+_ids = itertools.count(1)
+
+
+@dataclass
+class Job:
+    title: str
+    year: Optional[int] = None
+    kind: str = "movie"
+    season: Optional[int] = None
+    id: int = 0
+    auto: bool = False
+    score: int = 0
+
+    def name(self) -> str:
+        text = self.title + (f" ({self.year})" if self.year else "")
+        return text + (f" S{self.season}" if self.season else "")
+
+
+class Pipeline:
+    def __init__(self, user, bot):
+        self.user = user
+        self.bot = bot
+        self.queue = asyncio.Queue()
+        self.failed = {}
+        self.ready = asyncio.Event()
+
+    async def enqueue(self, job: Job) -> int:
+        job.id = next(_ids)
+        await self.queue.put(job)
+        return job.id
+
+    async def notify(self, text, buttons=None):
+        markup = InlineKeyboardMarkup(buttons) if buttons else None
+        try:
+            await self.bot.send_message(config.OWNER_ID, text, reply_markup=markup)
+        except Exception as e:
+            log.error("Could not notify owner: %s", e)
+
+    async def run(self):
+        while True:
+            job = await self.queue.get()
+            await self.ready.wait()
+            try:
+                await self.process(job)
+            except Exception as e:
+                log.exception("Job failed: %s", job.name())
+                self._remember(job)
+                await self.notify(f"⚠️ Error on {job.name()}: {e}", self._retry_buttons(job))
+            finally:
+                self.queue.task_done()
+                await asyncio.sleep(config.ACTION_DELAY)
+
+    def _remember(self, job):
+        self.failed[job.id] = job
+
+    @staticmethod
+    def _retry_buttons(job):
+        return [[InlineKeyboardButton("🔁 Retry", callback_data=f"retry:{job.id}"),
+                 InlineKeyboardButton("⏭ Skip", callback_data=f"skip:{job.id}")]]
+
+    async def process(self, job: Job):
+        if config.LICENSE_CHECK and not await db.has_license(job.title, job.year):
+            await self.notify(f"🚫 {job.name()} is not in your licensed list. Add it with /addlicense first.")
+            return
+        if await db.find_post(job.title, job.year, job.season):
+            if not job.auto:
+                await self.notify(f"ℹ️ {job.name()} is already posted. Skipped.")
+            return
+
+        options = await searcher.search(self.user, job.title, job.year)
+        best = pick_best(options, job.title, job.year)
+        if not best and job.auto:
+            self._remember(job)
+            await self.notify(
+                f"📥 NEED THIS\n{'📺' if job.kind == 'tv' else '🎬'} {job.name()}\n📈 Score: {job.score}\n\n"
+                f"Not in your bot yet. Add it, then tap Added.",
+                [[InlineKeyboardButton("✅ Added", callback_data=f"retry:{job.id}"),
+                  InlineKeyboardButton("⏭ Skip", callback_data=f"skip:{job.id}")]],
+            )
+            return
+        if not best:
+            self._remember(job)
+            await self.notify(
+                f"❌ NOT FOUND\n🎬 {job.name()}\nSearched the search group, no 480p/720p/1080p file matched.\n"
+                f"Fix the name in your bot or send /post with a different spelling.",
+                self._retry_buttons(job),
+            )
+            return
+
+        links = {}
+        for quality in (480, 720, 1080):
+            opt = best.get(quality)
+            if not opt:
+                continue
+            file_msg = await searcher.fetch_file(self.user, opt)
+            if file_msg:
+                link = await terabox.get_link(self.user, file_msg)
+                if link:
+                    links[quality] = link
+            await asyncio.sleep(config.ACTION_DELAY)
+
+        if not links:
+            self._remember(job)
+            await self.notify(f"❌ Files found but no TeraBox link came back for {job.name()}.",
+                              self._retry_buttons(job))
+            return
+
+        info = await tmdb.lookup(job.title, job.year, job.kind)
+        number = await db.next_number()
+        msg_id = await publisher.post_content(self.bot, number, info, links, job.kind, job.season)
+        await db.save_post(number, job.title, job.year, job.season, job.kind, msg_id, links)
+        await publisher.add_to_index(self.bot, number)
+
+        status = " ".join(f"{q}p {'✅' if q in links else '❌'}" for q in (480, 720, 1080))
+        await self.notify(f"✅ Post {number} – {job.name()} is live\n🔗 {status}\n{publisher.content_url(msg_id)}")
