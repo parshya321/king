@@ -1,6 +1,7 @@
 """Auto Picker: finds what is popular or about to be popular (TMDB) and queues it by itself."""
 import asyncio
 import logging
+from datetime import date, timedelta
 
 import aiohttp
 
@@ -12,17 +13,41 @@ from pipeline import Job
 log = logging.getLogger(__name__)
 
 def _sources():
-    """All countries and languages. Last value is a bonus for titles that are about to release."""
+    """Last value is a bonus for titles that are new or about to release.
+
+    India mode (default): regional-language films (no Hindi/Bollywood, no Hollywood) and Indian
+    web series including Hindi ones. MB_AUTO_REGION=all brings back the world-wide lists."""
+    if config.AUTO_REGION != "india":
+        return [
+            ("/trending/movie/day", "movie", {}, 0),
+            ("/trending/movie/week", "movie", {}, 0),
+            ("/trending/tv/day", "tv", {}, 0),
+            ("/trending/tv/week", "tv", {}, 0),
+            ("/movie/popular", "movie", {}, 0),
+            ("/tv/popular", "tv", {}, 0),
+            ("/movie/now_playing", "movie", {}, 5),
+            ("/tv/on_the_air", "tv", {}, 5),
+            ("/movie/upcoming", "movie", {}, 10),
+        ]
+    today = date.today()
+    day = lambda n: (today + timedelta(days=n)).isoformat()
+    regional = "ta|te|ml|kn|bn|mr|pa|gu|bho"
+    web = "hi|" + regional
     return [
-        ("/trending/movie/day", "movie", {}, 0),
-        ("/trending/movie/week", "movie", {}, 0),
-        ("/trending/tv/day", "tv", {}, 0),
-        ("/trending/tv/week", "tv", {}, 0),
-        ("/movie/popular", "movie", {}, 0),
-        ("/tv/popular", "tv", {}, 0),
-        ("/movie/now_playing", "movie", {}, 5),
-        ("/tv/on_the_air", "tv", {}, 5),
-        ("/movie/upcoming", "movie", {}, 10),
+        ("/discover/movie", "movie", {"with_original_language": regional, "region": "IN",
+                                      "primary_release_date.gte": day(-120),
+                                      "primary_release_date.lte": day(0),
+                                      "sort_by": "popularity.desc"}, 0),
+        ("/discover/movie", "movie", {"with_original_language": regional, "region": "IN",
+                                      "primary_release_date.gte": day(1),
+                                      "primary_release_date.lte": day(90),
+                                      "sort_by": "popularity.desc"}, 10),
+        ("/discover/tv", "tv", {"with_origin_country": "IN", "with_original_language": web,
+                                "air_date.gte": day(-60), "air_date.lte": day(0),
+                                "sort_by": "popularity.desc"}, 0),
+        ("/discover/tv", "tv", {"with_origin_country": "IN", "with_original_language": web,
+                                "first_air_date.gte": day(1), "first_air_date.lte": day(60),
+                                "sort_by": "popularity.desc"}, 10),
     ]
 
 

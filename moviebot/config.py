@@ -89,6 +89,7 @@ MAX_JOINS_PER_FILE = 3
 LICENSE_CHECK = _get("LICENSE_CHECK", "off").lower() in ("on", "1", "true", "yes")
 
 AUTO_DEFAULT = _get("AUTO", "on").lower() in ("on", "1", "true", "yes")
+AUTO_REGION = _get("AUTO_REGION", "india").lower()
 AUTO_INTERVAL_MIN = int(_get("AUTO_INTERVAL_MIN", "180"))
 AUTO_PER_RUN = int(_get("AUTO_PER_RUN", "3"))
 AUTO_RETRY_DAYS = int(_get("AUTO_RETRY_DAYS", "3"))
