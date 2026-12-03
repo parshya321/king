@@ -84,9 +84,7 @@ class SessionGate:
                     raw = open(path, "rb").read()
                 session_string = sessions.from_file(raw)
             else:
-                session_string = (msg.text or "").strip()
-                if len(session_string) < 100:
-                    raise ValueError("That doesn't look like a session string")
+                session_string = sessions.normalize(msg.text or "")
         except Exception as e:
             await msg.reply(f"❌ {e}")
             return

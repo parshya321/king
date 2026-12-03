@@ -49,13 +49,40 @@ def _pack(dc_id, auth_key, user_id, is_bot=False, test_mode=False) -> str:
     return base64.urlsafe_b64encode(data).decode().rstrip("=")
 
 
+def normalize(text: str) -> str:
+    """Accepts Pyrogram (v1/v2) or Telethon session strings, returns a Pyrogram v2 string."""
+    text = "".join((text or "").split())
+    if len(text) < 100:
+        raise ValueError("That doesn't look like a session string")
+    pad = "=" * (-len(text) % 4)
+    try:
+        if text[0] == "1":  # Telethon StringSession: "1" + base64(dc, ip, port, key)
+            raw = base64.urlsafe_b64decode(text[1:] + "=" * (-len(text[1:]) % 4))
+            if len(raw) not in (263, 275):
+                raise ValueError
+            return _pack(raw[0], raw[-256:], None)
+        raw = base64.urlsafe_b64decode(text + pad)
+    except Exception:
+        raise ValueError("Session string is not valid. Send a Pyrogram or Telethon string session")
+    if len(raw) == 271:
+        return text
+    if len(raw) == 263:  # old Pyrogram: dc, test, key, user_id(4), bot
+        dc, test, key, uid, bot = struct.unpack(">B?256sI?", raw)
+    elif len(raw) == 267:  # old Pyrogram: dc, test, key, user_id(8), bot
+        dc, test, key, uid, bot = struct.unpack(">B?256sQ?", raw)
+    else:
+        raise ValueError(f"Unknown session string format ({len(raw)} bytes). Send a Pyrogram or Telethon string session")
+    if bot:
+        raise ValueError("This is a bot session, send a user account session")
+    return _pack(dc, key, uid, False, test)
+
+
 def from_file(raw: bytes) -> str:
     if not raw.startswith(b"SQLite format 3"):
-        text = raw.decode("utf-8-sig", errors="ignore").strip()
-        text = "".join(text.split())
-        if len(text) < 100:
-            raise ValueError("This file is neither a .session file nor a session string (.txt)")
-        return text
+        try:
+            return normalize(raw.decode("utf-8-sig", errors="ignore"))
+        except ValueError as e:
+            raise ValueError(f"This file is neither a .session file nor a usable string (.txt): {e}")
     fd, path = tempfile.mkstemp(suffix=".session")
     con = None
     try:
