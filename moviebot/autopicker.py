@@ -40,8 +40,8 @@ def _all_sources():
     older = {"with_original_language": regional, "region": "IN", "vote_count.gte": "150",
              "primary_release_date.gte": "2000-01-01", "primary_release_date.lte": day(-121),
              "sort_by": "popularity.desc"}
-    evergreen = [("/discover/movie", "movie", {**older, "page": str(n)}, 0) for n in (1, 2, 3)]
-    comedy = [("/discover/movie", "movie", {**older, "with_genres": "35", "page": str(n)}, 0) for n in (1, 2)]
+    evergreen = [("/discover/movie", "movie", {**older, "page": str(n)}, 0) for n in range(1, 9)]
+    comedy = [("/discover/movie", "movie", {**older, "with_genres": "35", "page": str(n)}, 0) for n in range(1, 5)]
     return [
         ("/discover/movie", "movie", {"with_original_language": regional, "region": "IN",
                                       "primary_release_date.gte": day(-120),
@@ -122,7 +122,7 @@ class AutoPicker:
             await self.pipeline.notify(tmdb.health_text())
             return []
         for cand in cands:
-            if len(picked) >= config.AUTO_PER_RUN:
+            if config.AUTO_PER_RUN and len(picked) >= config.AUTO_PER_RUN:
                 break
             if not cand["title"] or await db.is_skipped(cand["title"]):
                 continue
@@ -139,16 +139,24 @@ class AutoPicker:
             await self.pipeline.enqueue(job)
             picked.append(job)
         if picked:
-            lines = "\n".join(f"• {j.name()} – score {j.score}" for j in picked)
-            await self.pipeline.notify(f"🤖 Auto Picker queued:\n{lines}")
+            lines = "\n".join(f"• {j.name()} – score {j.score}" for j in picked[:10])
+            more = f"\n… and {len(picked) - 10} more" if len(picked) > 10 else ""
+            await self.pipeline.notify(f"🤖 Auto Picker queued {len(picked)} titles:\n{lines}{more}")
         return picked
 
     async def loop(self):
         await asyncio.sleep(60)
         while True:
+            picked = []
             try:
                 if await self.enabled() and self.pipeline.queue.qsize() == 0:
-                    await self.run_once()
+                    picked = await self.run_once()
             except Exception:
                 log.exception("Auto Picker run failed")
-            await asyncio.sleep(config.AUTO_INTERVAL_MIN * 60)
+            if picked:
+                # Worked through a batch: as soon as the queue is empty, look for the next titles.
+                while self.pipeline.queue.qsize() or self.pipeline.current:
+                    await asyncio.sleep(30)
+                await asyncio.sleep(60)
+            else:
+                await asyncio.sleep(config.AUTO_INTERVAL_MIN * 60)
