@@ -3,7 +3,9 @@ from pyrogram import filters
 import config
 import db
 import publisher
+import searcher
 import tmdb
+from fileparse import pick_best
 from pipeline import Job
 
 HELP = (
@@ -12,6 +14,7 @@ HELP = (
     "/autonow – run Auto Picker right now\n"
     "/skip Title – never auto-pick this title\n"
     "/post Title | Year – post a movie\n"
+    "/test Title | Year – dry run: shows what the bot finds (posts nothing)\n"
     "/series Title | Year | Season – post a series season\n"
     "/setupindex – create the pinned index (run once)\n"
     "/status – queue and post count\n"
@@ -64,6 +67,36 @@ def register(bot, pipeline, picker, gate):
             return await msg.reply("Licensed list is empty.")
         lines = [f"• {i['title']}" + (f" ({i['year']})" if i.get("year") else "") for i in items]
         await msg.reply("📄 Licensed list\n\n" + "\n".join(lines))
+
+    @bot.on_message(filters.command("test") & owner)
+    async def _test(_, msg):
+        args = _args(msg.text)
+        if not args or not args[0]:
+            return await msg.reply("Usage: /test Title | Year")
+        if not pipeline.ready.is_set():
+            return await msg.reply("Userbot is not connected yet. Send /session.")
+        title, year = args[0], (_int(args[1]) if len(args) > 1 else None)
+        steps = []
+        wait = await msg.reply(f"🔎 Testing {title}…")
+        bots = sorted(await searcher._bots_in_group(pipeline.user))
+        try:
+            options = await searcher.search(pipeline.user, title, year, steps.append)
+        except searcher.SearchSilent:
+            return await wait.edit_text(
+                f"🔇 No bot answered in the group.\nBots seen in the group: {', '.join(bots) or 'none found'}\n"
+                f"Last query: {steps[-1] if steps else '-'}")
+        best = pick_best(options, title, year)
+        lines = [f"🔎 {title}" + (f" ({year})" if year else ""),
+                 f"Bots in group: {', '.join(bots) or 'unknown'}",
+                 f"Queries: {len(steps)} (last: {steps[-1] if steps else '-'})",
+                 f"Files seen: {len(options)}"]
+        for quality in (480, 720, 1080):
+            opt = best.get(quality)
+            lines.append(f"{quality}p: " + (f"✅ {opt.label[:70]}" if opt else "❌ none"))
+        if not best and options:
+            lines.append("\nFirst files seen (none matched the title):")
+            lines += [f"• {o.label[:70]}" for o in options[:5]]
+        await wait.edit_text("\n".join(lines))
 
     @bot.on_message(filters.command("post") & owner)
     async def _post(_, msg):
