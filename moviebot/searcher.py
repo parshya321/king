@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, urlparse
 
 import config
 from fileparse import FileOption, parse_option
-from tgutil import latest_id, safe, wait_for
+from tgutil import click, latest_id, safe, wait_for
 
 log = logging.getLogger(__name__)
 
@@ -78,10 +78,7 @@ async def _collect(user, messages) -> list:
             nxt = _next_button(page)
             if not nxt:
                 break
-            try:
-                await safe(user.request_callback_answer, page.chat.id, page.id, nxt.callback_data, timeout=10)
-            except Exception as e:
-                log.info("Next page click gave: %s", e)
+            await click(user, page.chat.id, page.id, nxt.callback_data)
             await asyncio.sleep(2)
             page = await user.get_messages(page.chat.id, page.id)
     return list(found.values())
@@ -206,10 +203,7 @@ async def _pass_gate(user, bot, before) -> bool:
 
     if retry is not None:
         if retry.callback_data:
-            try:
-                await safe(user.request_callback_answer, prompt.chat.id, prompt.id, retry.callback_data, timeout=15)
-            except Exception as e:
-                log.info("Try-again click gave: %s", e)
+            await click(user, prompt.chat.id, prompt.id, retry.callback_data, timeout=15)
         elif retry.url:
             target, param = _deep_link(retry.url)
             if target and param:
@@ -225,11 +219,8 @@ async def fetch_file(user, opt: FileOption):
     before = await latest_id(user, bot) if bot else 0
 
     if src["kind"] == "callback":
-        try:
-            answer = await safe(user.request_callback_answer, src["chat_id"], src["msg_id"], src["data"], timeout=15)
-            url = getattr(answer, "url", None) or url
-        except Exception as e:
-            log.info("Button click gave: %s", e)
+        answer = await click(user, src["chat_id"], src["msg_id"], src["data"], timeout=15)
+        url = getattr(answer, "url", None) or url
 
     if url:
         target, param = _deep_link(url)

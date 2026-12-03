@@ -51,3 +51,17 @@ async def wait_for(client, chat, predicate, after_id: int, timeout: float, poll:
         if found or time.monotonic() >= end:
             return sorted(found, key=lambda m: m.id)
         await asyncio.sleep(poll)
+
+
+async def click(client, chat_id, msg_id, data, timeout=10):
+    """Presses an inline button once. Never retried: many bots do not answer the click, and every
+    retry would make them send the file again. Returns the answer, or None if there was none."""
+    for _ in range(2):
+        try:
+            return await client.request_callback_answer(chat_id, msg_id, data, timeout=timeout)
+        except FloodWait as e:
+            await asyncio.sleep(int(getattr(e, "value", 5) or 5) + 1)
+        except Exception as e:
+            log.info("Button click gave: %s", e)
+            return None
+    return None
