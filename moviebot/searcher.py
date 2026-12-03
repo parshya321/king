@@ -131,10 +131,29 @@ def query_variants(title: str, year=None) -> list:
     return out[:8]
 
 
+_bots_cache = {"at": 0.0, "names": set()}
+
+
+async def _bots_in_group(user) -> set:
+    """Usernames of the bots in the search group (cached), so we know whose answer to wait for."""
+    if time.monotonic() - _bots_cache["at"] < 600 and _bots_cache["names"]:
+        return _bots_cache["names"]
+    names = set()
+    try:
+        from pyrogram.enums import ChatMembersFilter
+        async for member in user.get_chat_members(config.SEARCH_GROUP, filter=ChatMembersFilter.BOTS):
+            if member.user and member.user.username:
+                names.add(member.user.username.lower())
+    except Exception as e:
+        log.info("Could not list the bots of the group: %s", e)
+    _bots_cache.update(at=time.monotonic(), names=names)
+    return names
+
+
 async def _wait_for_bots(user, sent_id):
-    """Waits for the answer of every configured bot. After the first answer the others get a few
-    more seconds, so one slow or offline bot does not hold everything up."""
-    wanted = set(config.SEARCH_BOTS)
+    """Returns as soon as every bot of the group answered (results or 'not added'). If one bot stays
+    quiet, the others are not held up for more than a few seconds."""
+    wanted = set(config.SEARCH_BOTS) or await _bots_in_group(user)
     end = time.monotonic() + config.SEARCH_TIMEOUT
     first = None
     while True:
@@ -144,7 +163,7 @@ async def _wait_for_bots(user, sent_id):
         if answers and first is None:
             first = now
         names = {(m.from_user.username or "").lower() for m in answers}
-        if answers and ((wanted and names >= wanted) or now - first >= (8 if wanted else 6)):
+        if answers and ((wanted and names >= wanted) or now - first >= 4):
             return answers
         if now >= end:
             return answers
@@ -172,7 +191,7 @@ async def search(user, title: str, year=None, on_step=None) -> list:
             options = await _collect(user, replies)
             if options:
                 return options
-        await asyncio.sleep(config.ACTION_DELAY)  # not found or nothing usable: try the next spelling
+        await asyncio.sleep(0.5)  # not found or nothing usable: straight to the next spelling
     return []
 
 
