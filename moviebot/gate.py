@@ -2,6 +2,7 @@
 import asyncio
 import io
 import logging
+import time
 
 from pyrogram import Client
 
@@ -24,6 +25,8 @@ class SessionGate:
         self.bot = bot
         self.pipeline = pipeline
         self.waiting = False
+        self._lock = asyncio.Lock()
+        self._last_ok = 0.0
 
     async def boot(self):
         saved = await sessions.load()
@@ -38,7 +41,7 @@ class SessionGate:
         self.waiting = True
         await self.pipeline.notify(ASK_TEXT)
 
-    async def try_start(self, session_string: str, quiet=False) -> bool:
+    async def try_start(self, session_string: str, quiet=False, announce=True) -> bool:
         user = Client("userbot", api_id=config.API_ID, api_hash=config.API_HASH,
                       session_string=session_string, in_memory=True, no_updates=True)
         try:
@@ -70,12 +73,32 @@ class SessionGate:
         self.waiting = False
         if old:
             try:
-                await old.stop()
+                await asyncio.wait_for(old.stop(), 15)  # a dead connection can hang here
             except Exception:
                 pass
-        name = me.first_name + (f" (@{me.username})" if me.username else "")
-        await self.pipeline.notify(f"✅ Userbot connected: {name}")
+        self._last_ok = time.monotonic()
+        if announce:
+            name = me.first_name + (f" (@{me.username})" if me.username else "")
+            await self.pipeline.notify(f"✅ Userbot connected: {name}")
         return True
+
+    async def reconnect(self) -> bool:
+        """Rebuilds the userbot connection from the saved session (used when Telegram drops us)."""
+        async with self._lock:
+            if self.pipeline.ready.is_set() and time.monotonic() - self._last_ok < 20:
+                return True  # someone just did it
+            self.pipeline.ready.clear()
+            saved = await sessions.load()
+            if not saved:
+                await self.ask()
+                return False
+            for attempt in range(4):
+                if await self.try_start(saved, quiet=True, announce=False):
+                    log.info("Userbot reconnected")
+                    return True
+                await asyncio.sleep(10 * (attempt + 1))
+            await self.pipeline.notify("❌ Could not reconnect the userbot to Telegram. Will keep trying.")
+            return False
 
     async def receive(self, msg):
         try:

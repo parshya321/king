@@ -34,8 +34,9 @@ async def send(user, file_msg):
         return None
 
 
-async def collect(user, sent: dict, timeout: float, poll: float = 6.0) -> dict:
-    """sent = {quality: forwarded_message_id}. Waits until every link arrived or time is up."""
+async def collect(get_user, sent: dict, timeout: float, poll: float = 6.0) -> dict:
+    """sent = {quality: forwarded_message_id}. Waits until every link arrived or time is up.
+    get_user() returns the current userbot, so a reconnect in between is picked up."""
     links = {}
     if not sent:
         return links
@@ -45,7 +46,7 @@ async def collect(user, sent: dict, timeout: float, poll: float = 6.0) -> dict:
     while True:
         unmatched = []
         try:
-            async for msg in user.get_chat_history(config.TERABOX_BOT, limit=60):
+            async for msg in get_user().get_chat_history(config.TERABOX_BOT, limit=60):
                 if msg.id <= first:
                     break
                 link = _link_in(msg)

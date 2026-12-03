@@ -14,6 +14,7 @@ import searcher
 import terabox
 import tmdb
 from fileparse import pick_best
+from tgutil import NET_ERRORS
 
 log = logging.getLogger(__name__)
 _ids = itertools.count(1)
@@ -28,6 +29,7 @@ class Job:
     id: int = 0
     auto: bool = False
     score: int = 0
+    retries: int = 0
 
     def name(self) -> str:
         text = self.title + (f" ({self.year})" if self.year else "")
@@ -43,6 +45,7 @@ class Pipeline:
         self.ready = asyncio.Event()
         self.tasks = set()
         self.current = None
+        self.reconnect = None
         self.step = ''
         self.publish_lock = asyncio.Lock()
 
@@ -66,6 +69,17 @@ class Pipeline:
             log.info("Job start: %s", job.name())
             try:
                 await self.process(job)
+            except NET_ERRORS as e:
+                log.warning("Connection problem on %s: %s", job.name(), e)
+                job.retries += 1
+                if job.retries <= 3 and self.reconnect:
+                    if job.retries == 1:
+                        await self.notify(f"🔌 Telegram connection dropped. Reconnecting, {job.name()} will run again by itself.")
+                    await self.reconnect()
+                    await self.queue.put(job)
+                else:
+                    self._remember(job)
+                    await self.notify(f"⚠️ Connection kept failing on {job.name()}: {e}", self._retry_buttons(job))
             except Exception as e:
                 log.exception("Job failed: %s", job.name())
                 self._remember(job)
@@ -156,7 +170,7 @@ class Pipeline:
 
     async def _finish(self, job: Job, sent: dict):
         try:
-            links = await terabox.collect(self.user, sent, config.LINK_TIMEOUT)
+            links = await terabox.collect(lambda: self.user, sent, config.LINK_TIMEOUT)
             if not links:
                 self._remember(job)
                 await self.notify(f"❌ No TeraBox link came back for {job.name()} in time.",
