@@ -87,19 +87,56 @@ async def _collect(user, messages) -> list:
     return list(found.values())
 
 
+_NOT_FOUND_RE = re.compile(r"not added|not found|no (?:movie|result|file)|couldn.?t find|did not match|can.?t find", re.I)
+
+
+def _is_not_found(msg) -> bool:
+    if not (msg.from_user and msg.from_user.is_bot):
+        return False
+    return bool(_NOT_FOUND_RE.search(str(msg.text or msg.caption or "")))
+
+
+def query_variants(title: str, year=None) -> list:
+    """Different ways to ask the movie bot, best first. Results are checked against the real title later."""
+    base = re.sub(r"\s+", " ", title).strip()
+    seen, out = set(), []
+
+    def add(text):
+        text = re.sub(r"\s+", " ", text or "").strip()
+        if text and text.lower() not in seen:
+            seen.add(text.lower())
+            out.append(text)
+
+    if year:
+        add(f"{base} {year}")
+    add(base)
+    clean = re.sub(r"[^\w\s]", " ", base.replace("&", " and "))
+    add(clean)
+    short = re.split(r"\s*:\s*|\s+[-–—]\s+", base)[0]
+    add(short)
+    if re.match(r"(?i)the\s+", base):
+        add(re.sub(r"(?i)^the\s+", "", base))
+    words = clean.split()
+    if len(words) > 3:
+        add(" ".join(words[:3]))
+    if year:
+        add(f"{short} {year}")
+    return out[:8]
+
+
 async def search(user, title: str, year=None) -> list:
-    queries = [f"{title} {year}", title] if year else [title]
-    for query in queries:
+    for query in query_variants(title, year):
         sent = await safe(user.send_message, config.SEARCH_GROUP, query)
-        results = await wait_for(user, config.SEARCH_GROUP, _has_results, sent.id, config.SEARCH_TIMEOUT)
-        if results:
+        answers = await wait_for(user, config.SEARCH_GROUP,
+                                 lambda m: _has_results(m) or _is_not_found(m), sent.id, config.SEARCH_TIMEOUT)
+        if any(_has_results(m) for m in answers):
             await asyncio.sleep(3)
             results = await wait_for(user, config.SEARCH_GROUP, _has_results, sent.id, 1)
             replies = [m for m in results if m.reply_to_message_id == sent.id] or results
             options = await _collect(user, replies)
             if options:
                 return options
-        await asyncio.sleep(config.ACTION_DELAY)
+        await asyncio.sleep(config.ACTION_DELAY)  # not found or nothing usable: try the next spelling
     return []
 
 
