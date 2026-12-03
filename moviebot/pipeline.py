@@ -30,6 +30,7 @@ class Job:
     auto: bool = False
     score: int = 0
     retries: int = 0
+    alert: bool = True
 
     def name(self) -> str:
         text = self.title + (f" ({self.year})" if self.year else "")
@@ -124,6 +125,9 @@ class Pipeline:
                 self._retry_buttons(job))
             return
         best = pick_best(options, job.title, job.year, job.season)
+        if not best and job.auto and not job.alert:
+            log.info("Not in the movie bot (quiet): %s", job.name())
+            return
         if not best and job.auto:
             self._remember(job)
             await self.notify(

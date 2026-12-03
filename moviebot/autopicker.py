@@ -13,6 +13,10 @@ from pipeline import Job
 log = logging.getLogger(__name__)
 
 def _sources():
+    return [src for src in _all_sources() if src[1] == "movie" or config.AUTO_SERIES]
+
+
+def _all_sources():
     """Last value is a bonus for titles that are new or about to release.
 
     India mode (default): regional-language films of every year (new, upcoming and older popular ones,
@@ -112,6 +116,7 @@ class AutoPicker:
             await self.pipeline.notify("⚠️ Auto Picker needs MB_TMDB_API_KEY.")
             return []
         picked = []
+        alerts = 0
         cands = await candidates()
         if not cands and tmdb.HEALTH["ok"] is False:
             await self.pipeline.notify(tmdb.health_text())
@@ -127,8 +132,10 @@ class AutoPicker:
             await db.mark_tried(key)
             if await db.find_post(cand["title"], cand["year"], cand["season"]):
                 continue
+            alerts += 1  # only the first few misses of a round ping the owner, the rest stay quiet
             job = Job(title=cand["title"], year=cand["year"], kind=cand["kind"],
-                      season=cand["season"], auto=True, score=cand["score"])
+                      season=cand["season"], auto=True, score=cand["score"],
+                      alert=alerts <= config.AUTO_ALERTS)
             await self.pipeline.enqueue(job)
             picked.append(job)
         if picked:
