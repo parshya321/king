@@ -1,4 +1,5 @@
 """Starts the userbot from the saved session, or asks the owner to send one."""
+import asyncio
 import io
 import logging
 
@@ -26,8 +27,11 @@ class SessionGate:
 
     async def boot(self):
         saved = await sessions.load()
-        if saved and await self.try_start(saved, quiet=True):
-            return
+        if saved:
+            for attempt in range(3):  # a short network hiccup should not throw the session away
+                if await self.try_start(saved, quiet=True):
+                    return
+                await asyncio.sleep(5)
         await self.ask()
 
     async def ask(self):

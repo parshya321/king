@@ -18,8 +18,10 @@ META_KEY = "user_session"
 PLACEHOLDER_USER_ID = 1
 
 
-def _fernet() -> Fernet:
-    digest = hashlib.sha256((config.BOT_TOKEN + config.API_HASH).encode()).digest()
+def _fernet(legacy=False) -> Fernet:
+    # The key no longer depends on the bot token, so changing the token keeps the session.
+    seed = (config.BOT_TOKEN + config.API_HASH) if legacy else f"moviebot-session:{config.API_ID}:{config.API_HASH}"
+    digest = hashlib.sha256(seed.encode()).digest()
     return Fernet(base64.urlsafe_b64encode(digest))
 
 
@@ -30,10 +32,15 @@ async def save(session_string: str):
 async def load():
     stored = await db.get_meta(META_KEY)
     if stored:
-        try:
-            return _fernet().decrypt(stored.encode()).decode()
-        except InvalidToken:
-            log.warning("Saved session could not be decrypted (bot token or API hash changed)")
+        for legacy in (False, True):
+            try:
+                value = _fernet(legacy).decrypt(stored.encode()).decode()
+                if legacy:
+                    await save(value)  # move to the new key
+                return value
+            except InvalidToken:
+                continue
+        log.warning("Saved session could not be decrypted (API ID or API hash changed)")
     return config.USER_SESSION or None
 
 
