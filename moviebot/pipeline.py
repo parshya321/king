@@ -63,6 +63,7 @@ class Pipeline:
             job = await self.queue.get()
             await self.ready.wait()
             self.current, self.step = job, "starting"
+            log.info("Job start: %s", job.name())
             try:
                 await self.process(job)
             except Exception as e:
@@ -76,6 +77,7 @@ class Pipeline:
 
     def _set_step(self, text):
         self.step = text
+        log.info("Step: %s", text)
 
     def status_line(self):
         working = f"🔧 Now: {self.current.name()} – {self.step}" if self.current else "🔧 Now: idle"
@@ -127,12 +129,14 @@ class Pipeline:
             return
 
         self.step = 'getting files'
+        log.info("Best files for %s: %s", job.name(), {q: o.label[:60] for q, o in best.items()})
         sent = {}
         for quality in (480, 720, 1080):
             opt = best.get(quality)
             if not opt:
                 continue
             file_msg = await searcher.fetch_file(self.user, opt)
+            log.info("%sp file %s", quality, "received" if file_msg else "NOT received (7s wait over)")
             if file_msg:
                 fid = await terabox.send(self.user, file_msg)
                 if fid:

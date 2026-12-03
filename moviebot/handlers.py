@@ -2,6 +2,7 @@ from pyrogram import filters
 
 import config
 import db
+import logbuffer
 import publisher
 import searcher
 import tmdb
@@ -18,6 +19,7 @@ HELP = (
     "/series Title | Year | Season – post a series season\n"
     "/setupindex – create the pinned index (run once)\n"
     "/status – queue and post count\n"
+    "/logs [lines] – recent bot logs (secrets masked)\n"
     "/session – send a new userbot session"
 )
 
@@ -150,6 +152,16 @@ def register(bot, pipeline, picker, gate):
         total = await db.count_posts()
         userbot = "connected ✅" if pipeline.ready.is_set() else "waiting for session ⏳"
         await msg.reply(f"📊 Posts: {total}\n⏳ In queue: {pipeline.queue.qsize()}\n👤 Userbot: {userbot}\n{tmdb.health_text()}\n{pipeline.status_line()}")
+
+    @bot.on_message(filters.command("logs") & owner)
+    async def _logs(_, msg):
+        parts = msg.text.split()
+        count = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 40
+        text = logbuffer.tail(min(count, 500))
+        if not text:
+            return await msg.reply("No log lines yet.")
+        for start in range(0, len(text), 3800):  # Telegram message limit
+            await msg.reply(text[start:start + 3800])
 
     @bot.on_message(filters.command("session") & owner)
     async def _session(_, msg):

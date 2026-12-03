@@ -7,10 +7,12 @@ import config
 from autopicker import AutoPicker
 from gate import SessionGate
 from handlers import register
+import logbuffer
 from pipeline import Pipeline
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("pyrogram").setLevel(logging.WARNING)
+logbuffer.install()
 log = logging.getLogger("main")
 
 
