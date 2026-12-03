@@ -85,6 +85,7 @@ SEARCH_TIMEOUT = int(_get("SEARCH_TIMEOUT", "40"))
 FILE_TIMEOUT = int(_get("FILE_TIMEOUT", "90"))
 LINK_TIMEOUT = int(_get("LINK_TIMEOUT", "300"))
 ACTION_DELAY = float(_get("ACTION_DELAY", "4"))
+MAX_JOINS_PER_FILE = 3
 LICENSE_CHECK = _get("LICENSE_CHECK", "off").lower() in ("on", "1", "true", "yes")
 
 AUTO_DEFAULT = _get("AUTO", "on").lower() in ("on", "1", "true", "yes")

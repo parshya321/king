@@ -119,6 +119,67 @@ def _is_media(msg) -> bool:
     return bool(msg.document or msg.video)
 
 
+_RETRY_HINTS = ("try again", "retry", "again", "joined", "verify", "check", "🔄", "♻", "✅")
+
+
+def _channel_ref(url: str, bot_name):
+    """Returns the channel link to join, or None if the button is not a channel link."""
+    parsed = urlparse(url or "")
+    if parsed.netloc not in ("t.me", "telegram.me") or parse_qs(parsed.query).get("start"):
+        return None
+    path = parsed.path.strip("/")
+    if not path or path.split("/")[0].lower() == str(bot_name or "").lower().lstrip("@"):
+        return None
+    if path.endswith("bot") and "/" not in path and not path.startswith("+"):
+        return None
+    return url
+
+
+async def _pass_gate(user, bot, before) -> bool:
+    """If the bot asks to join channels first: join them, then press 'try again'."""
+    if not bot:
+        return False
+    prompt = None
+    async for msg in user.get_chat_history(bot, limit=6):
+        if msg.id <= before:
+            break
+        if msg.from_user and msg.from_user.is_bot and any(True for _ in _inline_buttons(msg)):
+            prompt = msg
+            break
+    if not prompt:
+        return False
+
+    joined = 0
+    retry = None
+    for button in _inline_buttons(prompt):
+        text = (button.text or "").lower()
+        ref = _channel_ref(button.url, bot) if button.url else None
+        if ref and joined < config.MAX_JOINS_PER_FILE:
+            try:
+                await safe(user.join_chat, ref)
+                joined += 1
+                log.info("Joined %s for %s", ref, bot)
+            except Exception as e:
+                log.info("Join %s gave: %s", ref, e)
+            await asyncio.sleep(config.ACTION_DELAY)
+        elif any(h in text for h in _RETRY_HINTS) and retry is None:
+            retry = button
+    if not joined and retry is None:
+        return False
+
+    if retry is not None:
+        if retry.callback_data:
+            try:
+                await safe(user.request_callback_answer, prompt.chat.id, prompt.id, retry.callback_data, timeout=15)
+            except Exception as e:
+                log.info("Try-again click gave: %s", e)
+        elif retry.url:
+            target, param = _deep_link(retry.url)
+            if target and param:
+                await safe(user.send_message, target, f"/start {param}")
+    return True
+
+
 async def fetch_file(user, opt: FileOption):
     """Gets the file into the userbot's chat with the movie bot. Nothing is downloaded."""
     src = opt.source
@@ -142,7 +203,11 @@ async def fetch_file(user, opt: FileOption):
 
     if not bot:
         return None
-    files = await wait_for(user, bot, _is_media, before, config.FILE_TIMEOUT)
+    files = await wait_for(user, bot, _is_media, before, 20)
+    if not files and await _pass_gate(user, bot, before):
+        files = await wait_for(user, bot, _is_media, before, config.FILE_TIMEOUT)
+    elif not files:
+        files = await wait_for(user, bot, _is_media, before, max(config.FILE_TIMEOUT - 20, 10))
     if not files:
         return None
     file_msg = files[0]
