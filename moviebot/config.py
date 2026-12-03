@@ -76,7 +76,7 @@ OWNER_ID = int(_required("OWNER_ID"))
 TMDB_API_KEY = _get("TMDB_API_KEY")
 
 SEARCH_GROUP = _chat_ref(_required("SEARCH_GROUP"))
-SEARCH_BOTS = [b.strip().lstrip("@").lower() for b in _get("SEARCH_BOTS", "Movie_I_Bot").split(",") if b.strip()]
+SEARCH_BOTS = [b.strip().lstrip("@").lower() for b in _get("SEARCH_BOTS", "").split(",") if b.strip()]
 TERABOX_BOT = _chat_ref(_get("TERABOX_BOT", "VideoToolTeraBot"))
 CONTENT_CHANNEL = _get("CONTENT_CHANNEL", "movies0Group").lstrip("@")
 INDEX_CHANNEL = _get("INDEX_CHANNEL", "moviesxindex").lstrip("@")

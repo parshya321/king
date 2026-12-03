@@ -30,9 +30,12 @@ def _inline_buttons(msg):
 
 
 def _from_my_bot(msg) -> bool:
-    """Only the owner's own movie bot(s) are read. Other bots in the group are ignored."""
+    """Any bot in the search group (the owner keeps only their own bots there).
+    MB_SEARCH_BOTS=a,b limits it to those usernames."""
     user = msg.from_user
-    return bool(user and user.is_bot and (user.username or "").lower() in config.SEARCH_BOTS)
+    if not (user and user.is_bot):
+        return False
+    return not config.SEARCH_BOTS or (user.username or "").lower() in config.SEARCH_BOTS
 
 
 def _has_results(msg) -> bool:
@@ -141,7 +144,7 @@ async def _wait_for_bots(user, sent_id):
         if answers and first is None:
             first = now
         names = {(m.from_user.username or "").lower() for m in answers}
-        if answers and (names >= wanted or now - first >= 8):
+        if answers and ((wanted and names >= wanted) or now - first >= (8 if wanted else 6)):
             return answers
         if now >= end:
             return answers
