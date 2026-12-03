@@ -12,7 +12,7 @@ log = logging.getLogger(__name__)
 ASK_TEXT = (
     "📂 SESSION NEEDED\n\n"
     "Send your userbot session here:\n"
-    "• a .session file (Pyrogram or Telethon), or\n"
+    "• a .session file (Pyrogram or Telethon),\n• a .txt file holding a Pyrogram session string, or\n"
     "• a Pyrogram session string as text\n\n"
     "It's stored encrypted, and I'll delete your message right after."
 )

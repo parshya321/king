@@ -50,6 +50,12 @@ def _pack(dc_id, auth_key, user_id, is_bot=False, test_mode=False) -> str:
 
 
 def from_file(raw: bytes) -> str:
+    if not raw.startswith(b"SQLite format 3"):
+        text = raw.decode("utf-8-sig", errors="ignore").strip()
+        text = "".join(text.split())
+        if len(text) < 100:
+            raise ValueError("This file is neither a .session file nor a session string (.txt)")
+        return text
     fd, path = tempfile.mkstemp(suffix=".session")
     con = None
     try:
