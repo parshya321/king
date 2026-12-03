@@ -34,7 +34,7 @@ async def latest_id(client, chat) -> int:
     return 0
 
 
-async def wait_for(client, chat, predicate, after_id: int, timeout: float, poll: float = 2.0):
+async def wait_for(client, chat, predicate, after_id: int, timeout: float, poll: float = 1.0):
     """Polls a chat until messages newer than after_id match predicate. Oldest first."""
     end = time.monotonic() + timeout
     while True:
