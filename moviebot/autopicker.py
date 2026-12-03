@@ -34,7 +34,8 @@ def _sources():
     regional = "ta|te|ml|kn|bn|mr|pa|gu|bho"
     web = "hi|" + regional
     older = {"with_original_language": regional, "region": "IN", "vote_count.gte": "150",
-             "primary_release_date.lte": day(-121), "sort_by": "popularity.desc"}
+             "primary_release_date.gte": "2000-01-01", "primary_release_date.lte": day(-121),
+             "sort_by": "popularity.desc"}
     evergreen = [("/discover/movie", "movie", {**older, "page": str(n)}, 0) for n in (1, 2, 3)]
     comedy = [("/discover/movie", "movie", {**older, "with_genres": "35", "page": str(n)}, 0) for n in (1, 2)]
     return [
