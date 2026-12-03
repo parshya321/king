@@ -3,6 +3,7 @@ import asyncio
 import html
 import logging
 import re
+import time
 from urllib.parse import parse_qs, urlparse
 
 import config
@@ -127,6 +128,26 @@ def query_variants(title: str, year=None) -> list:
     return out[:8]
 
 
+async def _wait_for_bots(user, sent_id):
+    """Waits for the answer of every configured bot. After the first answer the others get a few
+    more seconds, so one slow or offline bot does not hold everything up."""
+    wanted = set(config.SEARCH_BOTS)
+    end = time.monotonic() + config.SEARCH_TIMEOUT
+    first = None
+    while True:
+        answers = await wait_for(user, config.SEARCH_GROUP,
+                                 lambda m: _has_results(m) or _is_not_found(m), sent_id, 1)
+        now = time.monotonic()
+        if answers and first is None:
+            first = now
+        names = {(m.from_user.username or "").lower() for m in answers}
+        if answers and (names >= wanted or now - first >= 8):
+            return answers
+        if now >= end:
+            return answers
+        await asyncio.sleep(1)
+
+
 class SearchSilent(Exception):
     """The movie bot did not answer at all (not even 'not added')."""
 
@@ -138,13 +159,11 @@ async def search(user, title: str, year=None, on_step=None) -> list:
         if on_step:
             on_step(f"searching '{query}' ({number}/{len(variants)})")
         sent = await safe(user.send_message, config.SEARCH_GROUP, query)
-        answers = await wait_for(user, config.SEARCH_GROUP,
-                                 lambda m: _has_results(m) or _is_not_found(m), sent.id, config.SEARCH_TIMEOUT)
+        answers = await _wait_for_bots(user, sent.id)
         silent = 0 if answers else silent + 1
         if silent >= 2:
             raise SearchSilent()
         if any(_has_results(m) for m in answers):
-            await asyncio.sleep(3)
             results = await wait_for(user, config.SEARCH_GROUP, _has_results, sent.id, 1)
             replies = [m for m in results if m.reply_to_message_id == sent.id] or results
             options = await _collect(user, replies)
