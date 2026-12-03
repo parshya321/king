@@ -28,8 +28,14 @@ def _inline_buttons(msg):
             yield button
 
 
+def _from_my_bot(msg) -> bool:
+    """Only the owner's own movie bot(s) are read. Other bots in the group are ignored."""
+    user = msg.from_user
+    return bool(user and user.is_bot and (user.username or "").lower() in config.SEARCH_BOTS)
+
+
 def _has_results(msg) -> bool:
-    if not (msg.from_user and msg.from_user.is_bot):
+    if not _from_my_bot(msg):
         return False
     if any(_looks_like_file(b.text or "") for b in _inline_buttons(msg)):
         return True
@@ -88,7 +94,7 @@ _NOT_FOUND_RE = re.compile(r"not added|not found|no (?:movie|result|file)|couldn
 
 
 def _is_not_found(msg) -> bool:
-    if not (msg.from_user and msg.from_user.is_bot):
+    if not _from_my_bot(msg):
         return False
     return bool(_NOT_FOUND_RE.search(str(msg.text or msg.caption or "")))
 
