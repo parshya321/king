@@ -1,4 +1,5 @@
 from pyrogram import filters
+from pyrogram.types import ChatPrivileges
 
 import config
 import db
@@ -17,7 +18,8 @@ HELP = (
     "/post Title | Year – post a movie\n"
     "/test Title | Year – dry run: shows what the bot finds (posts nothing)\n"
     "/series Title | Year | Season – post a series season\n"
-    "/setupindex – create the pinned index (run once)\n"
+    "/setupchannels – create/fix both channels, make this bot admin, create the pinned index\n"
+    "/setupindex – create the pinned index only\n"
     "/status – queue and post count\n"
     "/logs [lines] – recent bot logs (secrets masked)\n"
     "/check – is the bot admin in both channels?\n"
@@ -35,6 +37,38 @@ def _args(text: str):
 def _int(value):
     value = (value or "").strip()
     return int(value) if value.isdigit() else None
+
+
+async def _ensure_channel(user, bot_id, username, title, about):
+    """Finds the channel with this account, creates it if it does not exist, and makes the control bot admin."""
+    chat, created = None, False
+    try:
+        chat = await user.get_chat(username)
+    except Exception:
+        chat = None
+    if chat is None:
+        try:
+            chat = await user.create_channel(title, about)
+        except Exception as e:
+            return False, f"❌ @{username}: could not create the channel ({type(e).__name__})."
+        try:
+            await user.set_chat_username(chat.id, username)
+        except Exception as e:
+            try:
+                await user.delete_channel(chat.id)
+            except Exception:
+                pass
+            return False, (f"❌ @{username}: the username is not available ({type(e).__name__}). "
+                           f"Set another one with MB_CONTENT_CHANNEL / MB_INDEX_CHANNEL.")
+        created = True
+    try:
+        await user.promote_chat_member(chat.id, bot_id, privileges=ChatPrivileges(
+            can_manage_chat=True, can_post_messages=True, can_edit_messages=True,
+            can_delete_messages=True, can_invite_users=True, can_pin_messages=True))
+    except Exception as e:
+        return False, (f"❌ @{username}: found, but I could not make the bot admin ({type(e).__name__}). "
+                       f"The userbot account must be the owner of this channel.")
+    return True, f"✅ @{username}: {'created' if created else 'found'}, bot is admin."
 
 
 def register(bot, pipeline, picker, gate):
@@ -142,6 +176,29 @@ def register(bot, pipeline, picker, gate):
             return await msg.reply("Usage: /skip Title")
         await db.skip_title(args[0])
         await msg.reply(f"⏭ Auto Picker will skip: {args[0]}")
+
+    @bot.on_message(filters.command("setupchannels") & owner)
+    async def _setup_channels(_, msg):
+        if not pipeline.ready.is_set():
+            return await msg.reply("Userbot is not connected yet. Send /session first.")
+        wait = await msg.reply("⏳ Setting up the channels…")
+        me = await bot.get_me()
+        lines, ok_all = [], True
+        for username, title, about in (
+            (config.CONTENT_CHANNEL, "Movies & Series", "Latest movies and series. Find any post number in the index channel."),
+            (config.INDEX_CHANNEL, "Movies & Series Index", "Pinned index of every post number."),
+        ):
+            ok, text = await _ensure_channel(pipeline.user, me.id, username, title, about)
+            ok_all &= ok
+            lines.append(text)
+        if ok_all:
+            try:
+                created = await publisher.setup_index(bot)
+                lines.append("✅ Index created and pinned." if created else "✅ Index already exists.")
+            except Exception as e:
+                lines.append(f"❌ Index could not be created ({type(e).__name__}). Send /check, then /setupindex.")
+            await pipeline.flush_waiting()
+        await wait.edit_text("\n".join(lines))
 
     @bot.on_message(filters.command("setupindex") & owner)
     async def _setup(_, msg):
