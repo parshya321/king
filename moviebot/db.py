@@ -13,6 +13,7 @@ counters = _db.counters
 meta = _db.meta
 tried = _db.tried
 skips = _db.skips
+pending = _db.pending
 
 
 def _lic_key(title, year):
@@ -112,3 +113,20 @@ async def skip_title(title):
 
 async def is_skipped(title) -> bool:
     return await skips.find_one({"_id": normalize(title)}) is not None
+
+
+async def save_pending(job, links):
+    """Links that exist but are not posted yet, so a redeploy cannot lose them."""
+    key = f"{job.title}|{job.year}|{job.season}"
+    await pending.update_one({"_id": key}, {"$set": {
+        "title": job.title, "year": job.year, "kind": job.kind, "season": job.season,
+        "auto": job.auto, "links": {str(q): url for q, url in links.items()},
+        "at": datetime.datetime.utcnow()}}, upsert=True)
+
+
+async def delete_pending(job):
+    await pending.delete_one({"_id": f"{job.title}|{job.year}|{job.season}"})
+
+
+async def load_pending():
+    return [d async for d in pending.find({}).sort("at", 1)]

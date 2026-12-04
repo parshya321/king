@@ -195,11 +195,18 @@ class Pipeline:
     async def _publish_or_hold(self, job: Job, links: dict) -> bool:
         """Posts. If the bot is not allowed to write to the channel, the links are kept and posted later."""
         try:
+            await db.save_pending(job, links)  # kept in MongoDB until the post is really live
+        except Exception:
+            log.exception("Could not save pending links")
+        try:
             await self._publish(job, links)
+            await self._clear_pending(job)
             return True
         except NO_ACCESS as e:
             log.warning("No access to the channel for %s: %s", job.name(), type(e).__name__)
-            self.waiting_posts.append((job, links))
+            if not any(j.title == job.title and j.year == job.year and j.season == job.season
+                       for j, _ in self.waiting_posts):
+                self.waiting_posts.append((job, links))
             if self._alert_at is None or time.monotonic() - self._alert_at > 1800:
                 self._alert_at = time.monotonic()
                 await self.notify(
@@ -208,6 +215,28 @@ class Pipeline:
                     f"with 'Post messages', 'Edit messages' and 'Pin messages'.\n"
                     f"Your links are saved ({len(self.waiting_posts)} waiting) and go out by themselves once it works.")
             return False
+
+    async def _clear_pending(self, job):
+        try:
+            await db.delete_pending(job)
+        except Exception:
+            log.exception("Could not clear pending links")
+
+    async def load_pending(self):
+        """After a restart: links saved in MongoDB but never posted go back to the waiting list."""
+        try:
+            docs = await db.load_pending()
+        except Exception:
+            log.exception("Could not load pending links")
+            return
+        for d in docs:
+            job = Job(d["title"], d.get("year"), d.get("kind", "movie"), d.get("season"), auto=d.get("auto", False))
+            links = {int(q): url for q, url in d.get("links", {}).items()}
+            if links:
+                self.waiting_posts.append((job, links))
+        if docs:
+            log.info("Restored %d unposted links from MongoDB", len(docs))
+            await self.flush_waiting()
 
     async def flush_waiting(self):
         if not self.waiting_posts:
@@ -219,6 +248,7 @@ class Pipeline:
                 break
 
     async def waiting_loop(self):
+        await self.load_pending()
         while True:
             await asyncio.sleep(180)
             try:
