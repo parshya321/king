@@ -52,6 +52,16 @@ async def next_number() -> int:
     return doc["n"]
 
 
+async def give_back_number(n: int):
+    """A post that could not be sent must not eat its number."""
+    await counters.update_one({"_id": "post", "n": n}, {"$inc": {"n": -1}})
+
+
+async def reset_counter_if_empty():
+    if await posts.count_documents({}) == 0:
+        await counters.update_one({"_id": "post"}, {"$set": {"n": 0}}, upsert=True)
+
+
 async def find_post(title, year=None, season=None):
     return await posts.find_one({"key": _post_key(title, year, season)})
 

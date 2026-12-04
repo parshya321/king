@@ -52,15 +52,26 @@ async def main():
     except Exception as e:
         log.warning("Could not message owner (send /start to the bot first): %s", e)
 
+    try:
+        import publisher
+        problems = await publisher.channel_report(bot)
+        if problems:
+            await bot.send_message(config.OWNER_ID, "⚠️ Channel setup:\n" + "\n".join(problems)
+                                   + "\n\nFix it, then send /check.")
+    except Exception as e:
+        log.warning("Channel check failed: %s", e)
+
     await gate.boot()
     worker = asyncio.create_task(pipeline.run())
     auto = asyncio.create_task(picker.loop())
     health = asyncio.create_task(watchdog(pipeline, gate))
+    held = asyncio.create_task(pipeline.waiting_loop())
 
     await idle()
     worker.cancel()
     auto.cancel()
     health.cancel()
+    held.cancel()
     if pipeline.user:
         await pipeline.user.stop()
     await bot.stop()

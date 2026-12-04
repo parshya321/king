@@ -51,6 +51,11 @@ def parse_option(label: str, source: Any = None) -> FileOption:
 
 
 _JUNK = {"mb", "gb", "movie", "series", "tv", "hd", "new", "www", "com", "in", "net", "org"}
+_AFTER_OK = {"hdrip", "webrip", "web", "dl", "webdl", "hdtv", "bluray", "brrip", "bdrip", "dvdrip", "hdcam", "cam",
+             "hindi", "tamil", "telugu", "malayalam", "kannada", "bengali", "marathi", "punjabi", "gujarati",
+             "bhojpuri", "english", "dual", "multi", "audio", "esub", "esubs", "x264", "x265", "hevc", "nf", "amzn",
+             "zee5", "sonyliv", "hotstar", "jio", "mkv", "mp4", "uncut", "proper", "true", "org", "predvd"}
+_AFTER_RE = re.compile(r"^(19[2-9]\d|20[0-4]\d|\d{3,4}p|s\d{1,2}(e\d{1,3})?|480p|720p|1080p)$")
 
 
 def title_matches(label: str, title: str) -> bool:
@@ -61,8 +66,10 @@ def title_matches(label: str, title: str) -> bool:
     if not n:
         return False
     for i in range(0, len(have) - n + 1):
-        if have[i:i + n] == words:
-            return all(w in _JUNK or w.isdigit() for w in have[:i])
+        if have[i:i + n] == words and all(w in _JUNK or w.isdigit() for w in have[:i]):
+            nxt = have[i + n] if i + n < len(have) else None
+            # "Reality" must not match "Reality Check Inside Americas Next Top Model"
+            return nxt is None or bool(_AFTER_RE.match(nxt)) or nxt in _AFTER_OK
     return False
 
 

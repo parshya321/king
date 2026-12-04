@@ -118,3 +118,22 @@ async def add_to_index(bot, number: int):
         await _edit(bot, state["master_id"], render_master(state["blocks"]))
     items = await db.posts_in_range(start, start + BLOCK - 1)
     await _edit(bot, block["msg_id"], render_block(start, items))
+
+
+async def channel_report(bot) -> list:
+    """Checks that the control bot can post in the content channel and edit/pin in the index channel."""
+    problems = []
+    for name, need in ((config.CONTENT_CHANNEL, "can_post_messages"), (config.INDEX_CHANNEL, "can_edit_messages")):
+        try:
+            member = await bot.get_chat_member(name, "me")
+        except Exception as e:
+            problems.append(f"❌ @{name}: bot cannot see it ({type(e).__name__}). Add the bot as admin.")
+            continue
+        status = str(getattr(member.status, "name", member.status)).upper()
+        if "ADMIN" not in status and "OWNER" not in status:
+            problems.append(f"❌ @{name}: bot is not an admin.")
+            continue
+        privileges = getattr(member, "privileges", None)
+        if privileges is not None and getattr(privileges, need, True) is False:
+            problems.append(f"❌ @{name}: admin but missing '{need.replace('can_', '').replace('_', ' ')}' permission.")
+    return problems

@@ -20,6 +20,7 @@ HELP = (
     "/setupindex – create the pinned index (run once)\n"
     "/status – queue and post count\n"
     "/logs [lines] – recent bot logs (secrets masked)\n"
+    "/check – is the bot admin in both channels?\n"
     "/session – send a new userbot session"
 )
 
@@ -152,6 +153,14 @@ def register(bot, pipeline, picker, gate):
         total = await db.count_posts()
         userbot = "connected ✅" if pipeline.ready.is_set() else "waiting for session ⏳"
         await msg.reply(f"📊 Posts: {total}\n⏳ In queue: {pipeline.queue.qsize()}\n👤 Userbot: {userbot}\n{tmdb.health_text()}\n{pipeline.status_line()}")
+
+    @bot.on_message(filters.command("check") & owner)
+    async def _check(_, msg):
+        problems = await publisher.channel_report(bot)
+        await msg.reply("\n".join(problems) if problems else
+                        f"✅ Bot can post in @{config.CONTENT_CHANNEL} and manage @{config.INDEX_CHANNEL}.")
+        if not problems:
+            await pipeline.flush_waiting()
 
     @bot.on_message(filters.command("logs") & owner)
     async def _logs(_, msg):

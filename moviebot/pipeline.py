@@ -2,9 +2,11 @@
 import asyncio
 import itertools
 import logging
+import time
 from dataclasses import dataclass
 from typing import Optional
 
+from pyrogram.errors import ChannelPrivate, ChatAdminRequired, ChatWriteForbidden, UserNotParticipant
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 import config
@@ -18,6 +20,7 @@ from tgutil import NET_ERRORS
 
 log = logging.getLogger(__name__)
 _ids = itertools.count(1)
+NO_ACCESS = (ChatWriteForbidden, ChatAdminRequired, ChannelPrivate, UserNotParticipant)
 
 
 @dataclass
@@ -49,6 +52,8 @@ class Pipeline:
         self.reconnect = None
         self.step = ''
         self.publish_lock = asyncio.Lock()
+        self.waiting_posts = []  # (job, links) that could not be posted yet
+        self._alert_at = None
 
     async def enqueue(self, job: Job) -> int:
         job.id = next(_ids)
@@ -96,7 +101,8 @@ class Pipeline:
 
     def status_line(self):
         working = f"🔧 Now: {self.current.name()} – {self.step}" if self.current else "🔧 Now: idle"
-        return f"{working}\n⏱ Waiting for TeraBox links: {len(self.tasks)}"
+        held = f"\n📮 Posts waiting (bot cannot write to the channel): {len(self.waiting_posts)}" if self.waiting_posts else ""
+        return f"{working}\n⏱ Waiting for TeraBox links: {len(self.tasks)}{held}"
 
     def _remember(self, job):
         self.failed[job.id] = job
@@ -180,19 +186,63 @@ class Pipeline:
                 await self.notify(f"❌ No TeraBox link came back for {job.name()} in time.",
                                   self._retry_buttons(job))
                 return
-            await self._publish(job, links)
+            await self._publish_or_hold(job, links)
         except Exception as e:
             log.exception("Finishing job failed: %s", job.name())
             self._remember(job)
             await self.notify(f"⚠️ Error on {job.name()}: {e}", self._retry_buttons(job))
 
+    async def _publish_or_hold(self, job: Job, links: dict) -> bool:
+        """Posts. If the bot is not allowed to write to the channel, the links are kept and posted later."""
+        try:
+            await self._publish(job, links)
+            return True
+        except NO_ACCESS as e:
+            log.warning("No access to the channel for %s: %s", job.name(), type(e).__name__)
+            self.waiting_posts.append((job, links))
+            if self._alert_at is None or time.monotonic() - self._alert_at > 1800:
+                self._alert_at = time.monotonic()
+                await self.notify(
+                    f"🚫 I cannot post to @{config.CONTENT_CHANNEL} ({type(e).__name__}).\n"
+                    f"Add this control bot as an admin of @{config.CONTENT_CHANNEL} and @{config.INDEX_CHANNEL} "
+                    f"with 'Post messages', 'Edit messages' and 'Pin messages'.\n"
+                    f"Your links are saved ({len(self.waiting_posts)} waiting) and go out by themselves once it works.")
+            return False
+
+    async def flush_waiting(self):
+        if not self.waiting_posts:
+            return
+        items, self.waiting_posts = self.waiting_posts, []
+        for index, (job, links) in enumerate(items):
+            if not await self._publish_or_hold(job, links):
+                self.waiting_posts.extend(items[index + 1:])
+                break
+
+    async def waiting_loop(self):
+        while True:
+            await asyncio.sleep(180)
+            try:
+                await self.flush_waiting()
+            except Exception:
+                log.exception("Posting held links failed")
+
     async def _publish(self, job: Job, links: dict):
         info = await tmdb.lookup(job.title, job.year, job.kind)
         async with self.publish_lock:  # one post at a time keeps numbers and the index in order
+            await db.reset_counter_if_empty()
             number = await db.next_number()
-            msg_id = await publisher.post_content(self.bot, number, info, links, job.kind, job.season)
+            try:
+                msg_id = await publisher.post_content(self.bot, number, info, links, job.kind, job.season)
+            except Exception:
+                await db.give_back_number(number)  # no gaps in the numbering
+                raise
             await db.save_post(number, job.title, job.year, job.season, job.kind, msg_id, links)
-            await publisher.add_to_index(self.bot, number)
+            try:
+                await publisher.add_to_index(self.bot, number)
+            except Exception as e:
+                log.warning("Index update failed for post %s: %s", number, e)
+                await self.notify(f"⚠️ Post {number} is live but the index could not be updated ({type(e).__name__}). "
+                                  f"Check the bot is admin in @{config.INDEX_CHANNEL}.")
 
         status = " ".join(f"{q}p {'✅' if q in links else '❌'}" for q in (480, 720, 1080))
         await self.notify(f"✅ Post {number} – {job.name()} is live\n🔗 {status}\n{publisher.content_url(msg_id)}")
