@@ -40,8 +40,9 @@ def _all_sources():
     older = {"with_original_language": regional, "region": "IN", "vote_count.gte": "150",
              "primary_release_date.gte": "2000-01-01", "primary_release_date.lte": day(-121),
              "sort_by": "popularity.desc"}
-    evergreen = [("/discover/movie", "movie", {**older, "page": str(n)}, 0) for n in range(1, 9)]
-    comedy = [("/discover/movie", "movie", {**older, "with_genres": "35", "page": str(n)}, 0) for n in range(1, 5)]
+    evergreen = [("/discover/movie", "movie", {**older, "page": str(n)}, 0) for n in range(1, 31)]
+    genres = [("/discover/movie", "movie", {**older, "with_genres": g, "page": str(n)}, 0)
+              for g in ("35", "28", "18", "10749", "53", "27") for n in range(1, 9)]
     return [
         ("/discover/movie", "movie", {"with_original_language": regional, "region": "IN",
                                       "primary_release_date.gte": day(-120),
@@ -57,7 +58,7 @@ def _all_sources():
         ("/discover/tv", "tv", {"with_origin_country": "IN", "with_original_language": web,
                                 "first_air_date.gte": day(1), "first_air_date.lte": day(60),
                                 "sort_by": "popularity.desc"}, 10),
-    ] + evergreen + comedy
+    ] + evergreen + genres
 
 
 def _score(item, bonus):

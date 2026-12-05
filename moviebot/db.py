@@ -147,3 +147,7 @@ async def delete_collecting(job):
 
 async def load_collecting():
     return [d async for d in collecting.find({}).sort("at", 1)]
+
+
+async def clear_tried() -> int:
+    return (await tried.delete_many({})).deleted_count

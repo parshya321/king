@@ -20,6 +20,7 @@ HELP = (
     "/series Title | Year | Season – post a series season\n"
     "/setupchannels – create/fix both channels, make this bot admin, create the pinned index\n"
     "/setupindex – create the pinned index only\n"
+    "/resettried – forget which titles Auto Picker already tried, so it starts over\n"
     "/status – queue and post count\n"
     "/logs [lines] – recent bot logs (secrets masked)\n"
     "/check – is the bot admin in both channels?\n"
@@ -199,6 +200,11 @@ def register(bot, pipeline, picker, gate):
                 lines.append(f"❌ Index could not be created ({type(e).__name__}). Send /check, then /setupindex.")
             await pipeline.flush_waiting()
         await wait.edit_text("\n".join(lines))
+
+    @bot.on_message(filters.command("resettried") & owner)
+    async def _reset_tried(_, msg):
+        count = await db.clear_tried()
+        await msg.reply(f"♻️ Forgot {count} tried titles. Send /autonow to start again.")
 
     @bot.on_message(filters.command("setupindex") & owner)
     async def _setup(_, msg):
