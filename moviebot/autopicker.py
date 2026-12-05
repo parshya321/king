@@ -13,11 +13,15 @@ from pipeline import Job
 
 log = logging.getLogger(__name__)
 
-def _sources():
-    return [src for src in _all_sources() if src[1] == "movie" or config.AUTO_SERIES]
+STEP = 8          # pages looked at per depth step
+MAX_DEPTH = 60    # TMDB lists end at page 500
 
 
-def _all_sources():
+def _sources(depth=0):
+    return [src for src in _all_sources(depth) if src[1] == "movie" or config.AUTO_SERIES]
+
+
+def _all_sources(depth=0):
     """Last value is a bonus for titles that are new or about to release.
 
     India mode (default): regional-language films of every year (new, upcoming and older popular ones,
@@ -41,9 +45,15 @@ def _all_sources():
     older = {"with_original_language": regional, "region": "IN", "vote_count.gte": "150",
              "primary_release_date.gte": "2000-01-01", "primary_release_date.lte": day(-121),
              "sort_by": "popularity.desc"}
-    evergreen = [("/discover/movie", "movie", {**older, "page": str(n)}, 0) for n in range(1, 31)]
-    genres = [("/discover/movie", "movie", {**older, "with_genres": g, "page": str(n)}, 0)
-              for g in ("35", "28", "18", "10749", "53", "27") for n in range(1, 9)]
+    pages = range(depth * STEP + 1, depth * STEP + STEP + 1)
+    langs = regional.split("|")
+    deep = [("/discover/movie", "movie", {**older, "page": str(n)}, 0) for n in pages]
+    deep += [("/discover/movie", "movie", {**older, "with_original_language": lang, "page": str(n)}, 0)
+             for lang in langs for n in pages]
+    deep += [("/discover/movie", "movie", {**older, "with_genres": g, "page": str(n)}, 0)
+             for g in ("35", "28", "18", "10749", "53", "27") for n in pages]
+    if depth > 0:   # the new/upcoming lists are the same every round, only the deep pages move on
+        return deep
     return [
         ("/discover/movie", "movie", {"with_original_language": regional, "region": "IN",
                                       "primary_release_date.gte": day(-120),
@@ -59,7 +69,7 @@ def _all_sources():
         ("/discover/tv", "tv", {"with_origin_country": "IN", "with_original_language": web,
                                 "first_air_date.gte": day(1), "first_air_date.lte": day(60),
                                 "sort_by": "popularity.desc"}, 10),
-    ] + evergreen + genres
+    ] + deep
 
 
 def _score(item, bonus):
@@ -67,7 +77,7 @@ def _score(item, bonus):
     return int(min(points + bonus, 100))
 
 
-async def candidates():
+async def candidates(depth=0):
     found = {}
     gate = asyncio.Semaphore(8)
 
@@ -80,7 +90,7 @@ async def candidates():
                 return None
 
     async with aiohttp.ClientSession() as session:
-        sources = _sources()
+        sources = _sources(depth)
         pages = await asyncio.gather(*(fetch(session, path, params) for path, _, params, _ in sources))
         for (path, kind, params, bonus), data in zip(sources, pages):
             for item in (data or {}).get("results", [])[:20]:
@@ -160,13 +170,15 @@ class AutoPicker:
         value = await db.get_meta("auto_on")
         return config.AUTO_DEFAULT if value is None else bool(value)
 
-    async def run_once(self) -> list:
+    async def run_once(self, depth=None) -> list:
         if not config.TMDB_API_KEY:
             await self.pipeline.notify("⚠️ Auto Picker needs MB_TMDB_API_KEY.")
             return []
+        if depth is None:
+            depth = await db.get_meta("auto_depth") or 0
         picked = []
         alerts = 0
-        cands = await candidates()
+        cands = await candidates(depth)
         if not cands and tmdb.HEALTH["ok"] is False:
             await self.pipeline.notify(tmdb.health_text())
             return []
@@ -207,20 +219,36 @@ class AutoPicker:
             await self.pipeline.notify(f"🤖 Auto Picker queued {len(picked)} titles:\n{lines}{more}")
         return picked
 
+    async def run_until_found(self) -> list:
+        """Never waits for nothing: when a round has no new title, it goes straight to deeper pages."""
+        depth = await db.get_meta("auto_depth") or 0
+        for _ in range(MAX_DEPTH + 1):
+            picked = await self.run_once(depth)
+            if picked:
+                await db.set_meta("auto_depth", depth)
+                return picked
+            depth += 1
+            if depth > MAX_DEPTH:
+                depth = 0
+                await db.set_meta("auto_depth", 0)
+                return []
+        return []
+
     async def loop(self):
-        await asyncio.sleep(60)
+        await asyncio.sleep(30)
         while True:
             picked = []
             try:
                 if await self.enabled() and self.pipeline.queue.qsize() == 0:
-                    picked = await self.run_once()
+                    picked = await self.run_until_found()
             except Exception:
                 log.exception("Auto Picker run failed")
             if picked:
                 # Worked through a batch: as soon as the queue is empty, look for the next titles.
                 while self.pipeline.queue.qsize() or self.pipeline.current:
-                    await asyncio.sleep(30)
-                await asyncio.sleep(60)
+                    await asyncio.sleep(10)
+                await asyncio.sleep(3)
             else:
+                # Everything everywhere was already tried: short pause, then start over from the top.
                 self.next_run = time.time() + config.AUTO_INTERVAL_MIN * 60
                 await asyncio.sleep(config.AUTO_INTERVAL_MIN * 60)

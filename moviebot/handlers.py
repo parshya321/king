@@ -178,7 +178,7 @@ def register(bot, pipeline, picker, gate):
     @bot.on_message(filters.command("autonow") & owner)
     async def _autonow(_, msg):
         await msg.reply("🔎 Checking what's trending…")
-        picked = await picker.run_once()
+        picked = await picker.run_until_found()
         if not picked:
             await msg.reply("Nothing new to pick right now.")
 
@@ -216,6 +216,7 @@ def register(bot, pipeline, picker, gate):
     @bot.on_message(filters.command("resettried") & owner)
     async def _reset_tried(_, msg):
         count = await db.clear_tried()
+        await db.set_meta("auto_depth", 0)
         await msg.reply(f"♻️ Forgot {count} tried titles. Send /autonow to start again.")
 
     @bot.on_message(filters.command("channels") & owner)
