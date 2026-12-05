@@ -14,6 +14,7 @@ meta = _db.meta
 tried = _db.tried
 skips = _db.skips
 pending = _db.pending
+collecting = _db.collecting
 
 
 def _lic_key(title, year):
@@ -130,3 +131,19 @@ async def delete_pending(job):
 
 async def load_pending():
     return [d async for d in pending.find({}).sort("at", 1)]
+
+
+async def save_collecting(job, sent):
+    """Files already forwarded to the TeraBox bot, links not back yet."""
+    await collecting.update_one({"_id": f"{job.title}|{job.year}|{job.season}"}, {"$set": {
+        "title": job.title, "year": job.year, "kind": job.kind, "season": job.season,
+        "auto": job.auto, "sent": {str(q): fid for q, fid in sent.items()},
+        "at": datetime.datetime.utcnow()}}, upsert=True)
+
+
+async def delete_collecting(job):
+    await collecting.delete_one({"_id": f"{job.title}|{job.year}|{job.season}"})
+
+
+async def load_collecting():
+    return [d async for d in collecting.find({}).sort("at", 1)]

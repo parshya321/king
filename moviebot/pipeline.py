@@ -1,5 +1,6 @@
 """One job = one movie or series season: license check → search → TeraBox → post → index."""
 import asyncio
+import datetime
 import itertools
 import logging
 import time
@@ -174,13 +175,24 @@ class Pipeline:
             return
 
         # The TeraBox bot can be slow: links are collected in the background, the queue moves on.
-        task = asyncio.create_task(self._finish(job, sent))
+        try:
+            await db.save_collecting(job, sent)  # a redeploy now will not lose the wait
+        except Exception:
+            log.exception("Could not save collecting state")
+        self._spawn_finish(job, sent)
+
+    def _spawn_finish(self, job: Job, sent: dict, timeout=None):
+        task = asyncio.create_task(self._finish(job, sent, timeout))
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
 
-    async def _finish(self, job: Job, sent: dict):
+    async def _finish(self, job: Job, sent: dict, timeout=None):
         try:
-            links = await terabox.collect(lambda: self.user, sent, config.LINK_TIMEOUT)
+            links = await terabox.collect(lambda: self.user, sent, timeout or config.LINK_TIMEOUT)
+            try:
+                await db.delete_collecting(job)
+            except Exception:
+                log.exception("Could not clear collecting state")
             if not links:
                 self._remember(job)
                 await self.notify(f"❌ No TeraBox link came back for {job.name()} in time.",
@@ -222,6 +234,27 @@ class Pipeline:
         except Exception:
             log.exception("Could not clear pending links")
 
+    async def resume_collecting(self):
+        """After a restart: keep waiting for TeraBox links of files that were already forwarded."""
+        try:
+            docs = await db.load_collecting()
+        except Exception:
+            log.exception("Could not load collecting state")
+            return
+        if not docs:
+            return
+        await self.ready.wait()
+        now = datetime.datetime.utcnow()
+        for d in docs:
+            job = Job(d["title"], d.get("year"), d.get("kind", "movie"), d.get("season"), auto=d.get("auto", False))
+            sent = {int(q): fid for q, fid in d.get("sent", {}).items()}
+            left = config.LINK_TIMEOUT - (now - d["at"]).total_seconds()
+            if sent:
+                log.info("Resuming link wait for %s", job.name())
+                self._spawn_finish(job, sent, max(120, left))
+            else:
+                await db.delete_collecting(job)
+
     async def load_pending(self):
         """After a restart: links saved in MongoDB but never posted go back to the waiting list."""
         try:
@@ -249,6 +282,7 @@ class Pipeline:
 
     async def waiting_loop(self):
         await self.load_pending()
+        asyncio.create_task(self.resume_collecting())
         while True:
             await asyncio.sleep(180)
             try:
