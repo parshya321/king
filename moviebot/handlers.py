@@ -77,6 +77,13 @@ async def _ensure_channel(user, bot_id, username, title, about):
     return True, f"✅ @{username}: {'created' if created else 'found'}, bot is admin."
 
 
+def _next_round(picker):
+    import time
+    if picker.next_run and picker.next_run > time.time():
+        return f"\n🤖 Next Auto Picker round in {int((picker.next_run - time.time()) // 60) + 1} min"
+    return ""
+
+
 def register(bot, pipeline, picker, gate):
     owner = filters.private & filters.user(config.OWNER_ID)
 
@@ -269,7 +276,7 @@ def register(bot, pipeline, picker, gate):
     async def _status(_, msg):
         total = await db.count_posts()
         userbot = "connected ✅" if pipeline.ready.is_set() else "waiting for session ⏳"
-        await msg.reply(f"📊 Posts: {total}\n⏳ In queue: {pipeline.queue.qsize()}\n👤 Userbot: {userbot}\n{tmdb.health_text()}\n{pipeline.status_line()}")
+        await msg.reply(f"📊 Posts: {total}\n⏳ In queue: {pipeline.queue.qsize()}\n👤 Userbot: {userbot}\n{tmdb.health_text()}\n{pipeline.status_line()}{_next_round(picker)}")
 
     @bot.on_message(filters.command("check") & owner)
     async def _check(_, msg):

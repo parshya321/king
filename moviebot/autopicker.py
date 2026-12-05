@@ -1,6 +1,7 @@
 """Auto Picker: finds what is popular or about to be popular (TMDB) and queues it by itself."""
 import asyncio
 import logging
+import time
 from datetime import date, timedelta
 
 import aiohttp
@@ -153,6 +154,7 @@ async def _latest_season(session, tv_id):
 class AutoPicker:
     def __init__(self, pipeline):
         self.pipeline = pipeline
+        self.next_run = None
 
     async def enabled(self) -> bool:
         value = await db.get_meta("auto_on")
@@ -220,4 +222,5 @@ class AutoPicker:
                     await asyncio.sleep(30)
                 await asyncio.sleep(60)
             else:
+                self.next_run = time.time() + config.AUTO_INTERVAL_MIN * 60
                 await asyncio.sleep(config.AUTO_INTERVAL_MIN * 60)
