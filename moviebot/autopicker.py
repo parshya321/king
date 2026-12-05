@@ -68,13 +68,20 @@ def _score(item, bonus):
 
 async def candidates():
     found = {}
-    async with aiohttp.ClientSession() as session:
-        for path, kind, params, bonus in _sources():
+    gate = asyncio.Semaphore(8)
+
+    async def fetch(session, path, params):
+        async with gate:
             try:
-                data = await tmdb._get(session, path, **params)
+                return await tmdb._get(session, path, **params)
             except Exception as e:
                 log.warning("TMDB %s failed: %s", path, e)
-                continue
+                return None
+
+    async with aiohttp.ClientSession() as session:
+        sources = _sources()
+        pages = await asyncio.gather(*(fetch(session, path, params) for path, _, params, _ in sources))
+        for (path, kind, params, bonus), data in zip(sources, pages):
             for item in (data or {}).get("results", [])[:20]:
                 key = (kind, item["id"])
                 score = _score(item, bonus)
@@ -163,8 +170,15 @@ class AutoPicker:
             return []
         async with aiohttp.ClientSession() as session:
             ordered, seen = [], set()
-            for base in cands:
-                for part in await expand(session, base):
+            gate = asyncio.Semaphore(8)
+
+            async def one(base):
+                async with gate:
+                    return await expand(session, base)
+
+            expanded = await asyncio.gather(*(one(base) for base in cands))
+            for parts in expanded:
+                for part in parts:
                     if (part["kind"], part["id"], part["season"]) not in seen:
                         seen.add((part["kind"], part["id"], part["season"]))
                         ordered.append(part)
