@@ -151,3 +151,25 @@ async def load_collecting():
 
 async def clear_tried() -> int:
     return (await tried.delete_many({})).deleted_count
+
+
+async def update_post_msg(number, msg_id):
+    await posts.update_one({"number": number}, {"$set": {"msg_id": msg_id}})
+
+
+async def all_posts():
+    return await posts.find({}).sort("number", 1).to_list(None)
+
+
+async def load_channels():
+    """Channel names saved in MongoDB win over the environment, so a new channel is one command away."""
+    saved = await get_meta("channels") or {}
+    if saved.get("content"):
+        config.CONTENT_CHANNEL = saved["content"]
+    if saved.get("index"):
+        config.INDEX_CHANNEL = saved["index"]
+
+
+async def save_channels(content, index):
+    config.CONTENT_CHANNEL, config.INDEX_CHANNEL = content, index
+    await set_meta("channels", {"content": content, "index": index})

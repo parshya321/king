@@ -1,6 +1,8 @@
+import asyncio
 from pyrogram import filters
 from pyrogram.types import ChatPrivileges
 
+import channels
 import config
 import db
 import logbuffer
@@ -19,6 +21,9 @@ HELP = (
     "/test Title | Year – dry run: shows what the bot finds (posts nothing)\n"
     "/series Title | Year | Season – post a series season\n"
     "/setupchannels – create/fix both channels, make this bot admin, create the pinned index\n"
+    "/channels – show the current channels\n"
+    "/movechannels @content @index – switch to new channels and re-post everything from the database\n"
+    "/reformat – rewrite all old posts in the current caption format\n"
     "/setupindex – create the pinned index only\n"
     "/resettried – forget which titles Auto Picker already tried, so it starts over\n"
     "/status – queue and post count\n"
@@ -205,6 +210,55 @@ def register(bot, pipeline, picker, gate):
     async def _reset_tried(_, msg):
         count = await db.clear_tried()
         await msg.reply(f"♻️ Forgot {count} tried titles. Send /autonow to start again.")
+
+    @bot.on_message(filters.command("channels") & owner)
+    async def _channels(_, msg):
+        await msg.reply(f"📣 Content: @{config.CONTENT_CHANNEL}\n📚 Index: @{config.INDEX_CHANNEL}\n"
+                        f"📊 Posts saved in the database: {await db.count_posts()}")
+
+    @bot.on_message(filters.command("reformat") & owner)
+    async def _reformat(_, msg):
+        note = await msg.reply("✏️ Editing posts…")
+
+        async def run():
+            async with pipeline.publish_lock:
+                done, failed, total = await channels.reformat_all(bot, note.edit_text)
+            await msg.reply(f"✅ Edited {done} of {total} posts." + (f"\n⚠️ {failed} failed (see /logs)." if failed else ""))
+
+        asyncio.create_task(run())
+
+    @bot.on_message(filters.command("movechannels") & owner)
+    async def _move(_, msg):
+        names = [w.lstrip("@") for w in msg.text.split()[1:3]]
+        if len(names) != 2:
+            return await msg.reply("Usage: /movechannels @newcontent @newindex")
+        if not pipeline.ready.is_set():
+            return await msg.reply("Userbot is not connected yet. Send /session first.")
+        note = await msg.reply("⏳ Setting up the new channels…")
+        old = (config.CONTENT_CHANNEL, config.INDEX_CHANNEL)
+        await db.save_channels(*names)
+        me = await bot.get_me()
+        ok_all, lines = True, []
+        for username, title, about in (
+            (names[0], "Movies & Series", "Latest movies and series. Find any post number in the index channel."),
+            (names[1], "Movies & Series Index", "Pinned index of every post number."),
+        ):
+            ok, text = await _ensure_channel(pipeline.user, me.id, username, title, about)
+            ok_all &= ok
+            lines.append(text)
+        if not ok_all:
+            await db.save_channels(*old)  # nothing changed
+            return await note.edit_text("\n".join(lines) + "\n\nNothing was moved. The old channels are still in use.")
+        await note.edit_text("\n".join(lines) + "\n\n📦 Moving all posts…")
+
+        async def run():
+            async with pipeline.publish_lock:
+                done, failed, total = await channels.move_all(bot, note.edit_text)
+            await msg.reply(f"✅ Moved {done} of {total} posts to @{names[0]}, index is at @{names[1]}."
+                            + (f"\n⚠️ {failed} failed (see /logs)." if failed else ""))
+            await pipeline.flush_waiting()
+
+        asyncio.create_task(run())
 
     @bot.on_message(filters.command("setupindex") & owner)
     async def _setup(_, msg):

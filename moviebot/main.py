@@ -4,6 +4,7 @@ import logging
 from pyrogram import Client, idle
 
 import config
+import db
 from autopicker import AutoPicker
 from gate import SessionGate
 from handlers import register
@@ -45,6 +46,10 @@ async def main():
     register(bot, pipeline, picker, gate)
     pipeline.reconnect = gate.reconnect
 
+    try:
+        await db.load_channels()  # channels saved in MongoDB win over the variables
+    except Exception as e:
+        log.warning("Could not load saved channels: %s", e)
     await bot.start()
     log.info("Control bot running")
     try:

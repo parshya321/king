@@ -24,14 +24,13 @@ def index_url(msg_id: int) -> str:
 
 
 def build_caption(number, info, links, kind="movie", season=None) -> str:
-    icon = "📺" if kind == "tv" else "🎬"
     name = html.escape(info["title"])
     if season:
-        name += f" – Season {season}"
-    head = f"{icon} <b>{name}</b>"
+        name += f" Season {season}"
+    name += " Series" if kind == "tv" else " Movie"
     if info.get("year"):
-        head += f" ({info['year']})"
-    lines = [head]
+        name += f" ({info['year']})"
+    lines = [f"🎥 <b>{name}</b>"]
     extra = []
     if info.get("rating"):
         extra.append(f"⭐ {info['rating']}")
@@ -39,12 +38,27 @@ def build_caption(number, info, links, kind="movie", season=None) -> str:
         extra.append("🎭 " + ", ".join(html.escape(g) for g in info["genres"]))
     if extra:
         lines.append(" | ".join(extra))
-    lines += [f"🔢 Post #{number}", "", "📥 Download 👇"]
+    lines += [f"🔢 Post #{number}", "",
+              "🍿 Full Original Movie Download 🔗", "",
+              "➡ First Sign-up On Terabox Then Watch Full Movies.....🔥"]
     for q in (480, 720, 1080):
         if q in links:
-            lines.append(f'🔹 {q}p ➜ <a href="{html.escape(links[q])}">Download</a>')
-    lines += ["", "📲 Open in the TeraBox app for faster downloads"]
+            lines += ["", f"📥{q}P : {html.escape(links[q])}"]
     return "\n".join(lines)
+
+
+async def edit_content(bot, msg_id, number, info, links, kind="movie", season=None):
+    """Rewrites the caption of a live post (photo posts have a caption, text-only posts have text)."""
+    caption = build_caption(number, info, links, kind, season)
+    try:
+        await safe(bot.edit_message_caption, config.CONTENT_CHANNEL, msg_id, caption, parse_mode=ParseMode.HTML)
+    except MessageNotModified:
+        pass
+    except Exception:
+        try:
+            await safe(bot.edit_message_text, config.CONTENT_CHANNEL, msg_id, caption, parse_mode=ParseMode.HTML)
+        except MessageNotModified:
+            pass
 
 
 async def post_content(bot, number, info, links, kind="movie", season=None) -> int:
