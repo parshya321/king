@@ -13,8 +13,7 @@ from pipeline import Job
 
 log = logging.getLogger(__name__)
 
-STEP = 8          # pages looked at per depth step
-MAX_DEPTH = 60    # TMDB lists end at page 500
+MAX_DEPTH = 56    # one release year per step, back to 1970
 
 
 def _sources(depth=0):
@@ -42,18 +41,21 @@ def _all_sources(depth=0):
     day = lambda n: (today + timedelta(days=n)).isoformat()
     regional = "ta|te|ml|kn|bn|mr|pa|gu|bho"
     web = "hi|" + regional
-    older = {"with_original_language": regional, "region": "IN", "vote_count.gte": "150",
-             "primary_release_date.gte": "2000-01-01", "primary_release_date.lte": day(-121),
+    older = {"with_original_language": regional, "vote_count.gte": "20",
+             "primary_release_date.gte": "1970-01-01", "primary_release_date.lte": day(-121),
              "sort_by": "popularity.desc"}
-    pages = range(depth * STEP + 1, depth * STEP + STEP + 1)
     langs = regional.split("|")
-    deep = [("/discover/movie", "movie", {**older, "page": str(n)}, 0) for n in pages]
-    deep += [("/discover/movie", "movie", {**older, "with_original_language": lang, "page": str(n)}, 0)
-             for lang in langs for n in pages]
-    deep += [("/discover/movie", "movie", {**older, "with_genres": g, "page": str(n)}, 0)
-             for g in ("35", "28", "18", "10749", "53", "27") for n in pages]
-    if depth > 0:   # the new/upcoming lists are the same every round, only the deep pages move on
-        return deep
+    # one release year per depth step, every regional language, so the pool is every film of every year
+    year = today.year - depth
+    by_year = [("/discover/movie", "movie", {"with_original_language": lang, "primary_release_year": str(year),
+                                             "vote_count.gte": "3", "sort_by": "popularity.desc",
+                                             "page": str(n)}, 0)
+               for lang in langs for n in (1, 2, 3)]
+    if depth > 0:   # the new/upcoming lists are the same every round, only the year moves on
+        return by_year
+    evergreen = [("/discover/movie", "movie", {**older, "page": str(n)}, 0) for n in range(1, 31)]
+    genres = [("/discover/movie", "movie", {**older, "with_genres": g, "page": str(n)}, 0)
+              for g in ("35", "28", "18", "10749", "53", "27") for n in range(1, 9)]
     return [
         ("/discover/movie", "movie", {"with_original_language": regional, "region": "IN",
                                       "primary_release_date.gte": day(-120),
@@ -69,7 +71,7 @@ def _all_sources(depth=0):
         ("/discover/tv", "tv", {"with_origin_country": "IN", "with_original_language": web,
                                 "first_air_date.gte": day(1), "first_air_date.lte": day(60),
                                 "sort_by": "popularity.desc"}, 10),
-    ] + deep
+    ] + by_year + evergreen + genres
 
 
 def _score(item, bonus):
@@ -213,6 +215,7 @@ class AutoPicker:
                       alert=alerts <= config.AUTO_ALERTS)
             await self.pipeline.enqueue(job)
             picked.append(job)
+        log.info("Auto Picker depth %s: %d candidates, %d new queued", depth, len(ordered), len(picked))
         if picked:
             lines = "\n".join(f"• {j.name()} – score {j.score}" for j in picked[:10])
             more = f"\n… and {len(picked) - 10} more" if len(picked) > 10 else ""
