@@ -14,6 +14,7 @@ log = logging.getLogger(__name__)
 
 MAX_PAGES = 5
 _NEXT_HINTS = ("next", "⏩", "➡", "»", "→")
+_PREV_HINTS = ("prev", "back", "⏪", "⬅", "«", "←")
 _ANCHOR_RE = re.compile(r'<a href="([^"]+)">(.*?)</a>', re.S)
 _TAG_RE = re.compile(r"<[^>]+>")
 
@@ -56,7 +57,7 @@ def _options_from(msg) -> list:
             continue
         if button.callback_data:
             src = {"kind": "callback", "chat_id": msg.chat.id, "msg_id": msg.id,
-                   "data": button.callback_data, "bot": bot}
+                   "data": button.callback_data, "bot": bot, "text": text}
         elif button.url:
             src = {"kind": "url", "url": button.url, "bot": bot}
         else:
@@ -70,12 +71,47 @@ def _options_from(msg) -> list:
     return out
 
 
-def _next_button(msg):
+def _nav_button(msg, hints):
     for button in _inline_buttons(msg):
         text = (button.text or "").lower()
-        if button.callback_data and any(h in text for h in _NEXT_HINTS):
+        if button.callback_data and any(h in text for h in hints):
             return button
     return None
+
+
+def _next_button(msg):
+    return _nav_button(msg, _NEXT_HINTS)
+
+
+def _find_button(msg, label):
+    for button in _inline_buttons(msg):
+        if button.callback_data and (button.text or "") == label:
+            return button
+    return None
+
+
+async def _fresh_data(user, src):
+    """The results message changes when pages are turned, so the saved button data can be stale
+    (DATA_INVALID). Finds the same button on the message as it is now, turning pages if needed."""
+    label = src.get("text")
+    if not label:
+        return src["data"]
+    msg = await user.get_messages(src["chat_id"], src["msg_id"])
+    button = _find_button(msg, label)
+    if button:
+        return button.callback_data
+    for hints in (_PREV_HINTS, _NEXT_HINTS):  # go back to the first page, then walk forward
+        for _ in range(MAX_PAGES):
+            nav = _nav_button(msg, hints)
+            if not nav:
+                break
+            await click(user, msg.chat.id, msg.id, nav.callback_data)
+            await asyncio.sleep(1.5)
+            msg = await user.get_messages(src["chat_id"], src["msg_id"])
+            button = _find_button(msg, label)
+            if button:
+                return button.callback_data
+    return src["data"]
 
 
 async def _collect(user, messages) -> list:
@@ -276,7 +312,12 @@ async def fetch_file(user, opt: FileOption):
     url = src.get("url")
     before = await latest_id(user, bot) if bot else 0
     if src["kind"] == "callback":
-        answer = await click(user, src["chat_id"], src["msg_id"], src["data"], timeout=15)
+        try:
+            data = await _fresh_data(user, src)
+        except Exception as e:
+            log.info("Could not refresh the button: %s", e)
+            data = src["data"]
+        answer = await click(user, src["chat_id"], src["msg_id"], data, timeout=15)
         url = getattr(answer, "url", None) or url
 
     if url:
