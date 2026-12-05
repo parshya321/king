@@ -95,6 +95,45 @@ async def candidates():
         return ranked
 
 
+_FRANCHISE = {}  # (kind, id) -> every part of the same movie collection / every season of a series
+
+
+async def expand(session, cand) -> list:
+    """A movie that belongs to a collection brings all its released parts, a series brings all its seasons,
+    in order, so nothing like 'Part 2 posted but Part 1 missing' can happen."""
+    key = (cand["kind"], cand["id"])
+    if key in _FRANCHISE:
+        return _FRANCHISE[key]
+    parts = [cand]
+    try:
+        if cand["kind"] == "movie":
+            data = await tmdb._get(session, f"/movie/{cand['id']}")
+            coll = (data or {}).get("belongs_to_collection")
+            if coll:
+                col = await tmdb._get(session, f"/collection/{coll['id']}")
+                today = date.today().isoformat()
+                found = {}
+                for item in (col or {}).get("parts", []):
+                    day = item.get("release_date") or ""
+                    if item["id"] == cand["id"] or (day and day <= today):
+                        found[item["id"]] = {
+                            "kind": "movie", "id": item["id"], "season": None, "score": cand["score"],
+                            "title": item.get("title") or item.get("name") or "",
+                            "year": int(day[:4]) if day[:4].isdigit() else None,
+                            "_day": day or "9999"}
+                parts = sorted(found.values(), key=lambda c: c["_day"]) or [cand]
+        else:
+            data = await tmdb._get(session, f"/tv/{cand['id']}")
+            count = int((data or {}).get("number_of_seasons") or 0)
+            if count > 1:
+                parts = [{**cand, "season": n} for n in range(1, count + 1)]
+    except Exception as e:
+        log.warning("Could not expand %s: %s", cand.get("title"), e)
+        return [cand]
+    _FRANCHISE[key] = parts
+    return parts
+
+
 async def _latest_season(session, tv_id):
     try:
         data = await tmdb._get(session, f"/tv/{tv_id}")
@@ -122,7 +161,14 @@ class AutoPicker:
         if not cands and tmdb.HEALTH["ok"] is False:
             await self.pipeline.notify(tmdb.health_text())
             return []
-        for cand in cands:
+        async with aiohttp.ClientSession() as session:
+            ordered, seen = [], set()
+            for base in cands:
+                for part in await expand(session, base):
+                    if (part["kind"], part["id"], part["season"]) not in seen:
+                        seen.add((part["kind"], part["id"], part["season"]))
+                        ordered.append(part)
+        for cand in ordered:
             if config.AUTO_PER_RUN and len(picked) >= config.AUTO_PER_RUN:
                 break
             if not cand["title"] or await db.is_skipped(cand["title"]):
