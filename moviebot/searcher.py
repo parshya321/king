@@ -13,8 +13,8 @@ from tgutil import click, latest_id, safe, wait_for
 log = logging.getLogger(__name__)
 
 MAX_PAGES = 5
-_NEXT_HINTS = ("next", "⏩", "➡", "»", "→")
-_PREV_HINTS = ("prev", "back", "⏪", "⬅", "«", "←")
+_NEXT_HINTS = ("next", "⏩", "➡", "»", "→", "▶", "⏭", "›", ">")
+_PREV_HINTS = ("prev", "back", "⏪", "⬅", "«", "←", "◀", "⏮", "‹", "<")
 _ANCHOR_RE = re.compile(r'<a href="([^"]+)">(.*?)</a>', re.S)
 _TAG_RE = re.compile(r"<[^>]+>")
 
@@ -74,7 +74,7 @@ def _options_from(msg) -> list:
 def _nav_button(msg, hints):
     for button in _inline_buttons(msg):
         text = (button.text or "").lower()
-        if button.callback_data and any(h in text for h in hints):
+        if button.callback_data and not _looks_like_file(text) and any(h in text for h in hints):
             return button
     return None
 
@@ -83,34 +83,32 @@ def _next_button(msg):
     return _nav_button(msg, _NEXT_HINTS)
 
 
-def _find_button(msg, label):
-    for button in _inline_buttons(msg):
-        if button.callback_data and (button.text or "") == label:
-            return button
-    return None
-
-
 async def _fresh_data(user, src):
     """The results message changes when pages are turned, so the saved button data can be stale
     (DATA_INVALID). Finds the same button on the message as it is now, turning pages if needed."""
-    label = src.get("text")
+    label = (src.get("text") or "").strip()
     if not label:
         return src["data"]
     msg = await user.get_messages(src["chat_id"], src["msg_id"])
-    button = _find_button(msg, label)
+    button = next((b for b in _inline_buttons(msg) if b.callback_data and (b.text or "").strip() == label), None)
     if button:
         return button.callback_data
-    for hints in (_PREV_HINTS, _NEXT_HINTS):  # go back to the first page, then walk forward
+    seen = [(b.text or "")[:18] for b in _inline_buttons(msg)]
+    log.info("Button not on the current page, turning pages. Buttons now: %s", seen[-6:])
+    for name, hints in (("back", _PREV_HINTS), ("forward", _NEXT_HINTS)):  # first page first, then forward
         for _ in range(MAX_PAGES):
             nav = _nav_button(msg, hints)
             if not nav:
                 break
-            await click(user, msg.chat.id, msg.id, nav.callback_data)
-            await asyncio.sleep(1.5)
+            await click(user, msg.chat.id, msg.id, nav.callback_data, timeout=4)
+            await asyncio.sleep(2)
             msg = await user.get_messages(src["chat_id"], src["msg_id"])
-            button = _find_button(msg, label)
+            button = next((b for b in _inline_buttons(msg)
+                           if b.callback_data and (b.text or "").strip() == label), None)
             if button:
+                log.info("Found the button after turning pages %s", name)
                 return button.callback_data
+    log.info("Button '%s' not found on any page", label[:40])
     return src["data"]
 
 
